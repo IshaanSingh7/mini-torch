@@ -30,8 +30,6 @@ tensor_impl::~tensor_impl()
     --live_count;
 }
 
-// Accessors implementations for shape, data, and strides here
-
 const std::vector<int> &tensor_impl::shape() const
 {
     return this->shape_;
@@ -208,7 +206,6 @@ std::vector<float> tensor_impl::get(const std::vector<int> &index)
         data_.begin() + offset + slice_size);
 }
 
-// implement set here
 
 void tensor_impl::set(const std::vector<int> &index, float value)
 {

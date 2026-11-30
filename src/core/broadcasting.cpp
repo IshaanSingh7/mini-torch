@@ -146,7 +146,7 @@ tensor sum_to_shape(
         stride *= static_cast<std::size_t>(target_shape[i]);
     }
 
-    // Accumulate input elements into the target.
+    // accumulate input elements into the target.
     for (std::size_t i = 0; i < input.size(); ++i)
     {
         std::size_t remaining = i;

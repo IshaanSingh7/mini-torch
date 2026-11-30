@@ -1,7 +1,7 @@
 #include "mini_torch/nn/linear.h"
 #include <random>
 
-// This layer will output a matrix with shape (#samples n, number of outputs you want)
+// layer output a matrix with shape (#samples n, number of outputs you want)
 
 linear::linear(std::size_t input_features, std::size_t output_features)
     : weights(tensor({static_cast<int>(input_features), static_cast<int>(output_features)}, true)),

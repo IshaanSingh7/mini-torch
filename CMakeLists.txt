@@ -33,7 +33,34 @@ add_library(mini_torch
 target_include_directories(mini_torch
     PUBLIC
         include
+        include/metal-cpp
 )
+
+# linking required Apple frameworks
+if(APPLE)
+    find_library(METAL_FRAMEWORK Metal REQUIRED)
+    find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
+    find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+    
+    target_link_libraries(mini_torch
+        PRIVATE
+            ${METAL_FRAMEWORK}
+            ${FOUNDATION_FRAMEWORK}
+            ${QUARTZCORE_FRAMEWORK}
+    )
+
+    target_sources(mini_torch PRIVATE
+        src/backend/metal/metal_context.cpp
+    )
+
+    add_executable(basic_metal_test
+        tests/backend/metal/basic_metal_test.cpp
+    )
+
+    target_link_libraries(basic_metal_test PRIVATE
+        mini_torch
+    )
+endif()
 
 # Example program
 add_executable(basic

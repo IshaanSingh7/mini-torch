@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstddef>
 #include <memory>
+#include "mini_torch/core/device.h"
 
 class tensor_impl;
 class node;
@@ -12,7 +13,8 @@ public:
     tensor();
     explicit tensor(
         std::vector<int> dimensions,
-        bool requires_grad = false);
+        bool requires_grad = false,
+        device dev = device::cpu);
 
     std::size_t total_elements() const;
     std::size_t size() const;
@@ -52,6 +54,8 @@ public:
     std::vector<int> index_from_flat(std::size_t index) const;
     tensor select_rows(const std::vector<size_t> &indices);
     bool is_same(const tensor &other) const;
+
+    device get_device() const;
 
 private:
     explicit tensor(std::shared_ptr<tensor_impl> impl);

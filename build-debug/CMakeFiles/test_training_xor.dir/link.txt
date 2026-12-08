@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_training_xor.dir/tests/integration/test_training_xor.cpp.o -o test_training_xor  libmini_torch.a -framework Metal -framework Foundation -framework QuartzCore

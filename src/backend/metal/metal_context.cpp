@@ -9,6 +9,8 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
+#include <string>
 
 metal_context::metal_context()
 {
@@ -19,23 +21,93 @@ metal_context::metal_context()
     }
 
     queue_ = device_->newCommandQueue();
-    if(!queue_){
+    if (!queue_)
+    {
         throw std::runtime_error("Command queue creation failed!");
     }
-
-
 }
 
-metal_context::~metal_context(){
+metal_context::~metal_context()
+{
+    for (auto &entry : pipelines_)
+    {
+        entry.second->release();
+    }
     queue_->release();
     device_->release();
 }
 
-MTL::Device* metal_context::device() const {
+MTL::Device *metal_context::device() const
+{
     return device_;
 }
 
-MTL::CommandQueue* metal_context::queue() const{
+MTL::CommandQueue *metal_context::queue() const
+{
     return queue_;
 }
 
+void metal_context::load_kernel(const std::string &path, const std::string &name)
+{
+    // is kernel already cached?
+    if (pipelines_.find(name) != pipelines_.end())
+    {
+        return;
+    }
+
+    // reading metal file
+    std::ifstream file(path);
+    if (!file.is_open())
+    {
+        throw std::runtime_error("Cannot open kernel: " + path);
+    }
+
+    std::stringstream stream;
+    stream << file.rdbuf();
+    std::string source = stream.str();
+
+    // compile metal code
+    NS::Error *error = nullptr;
+    MTL::Library *library = device_->newLibrary(NS::String::string(source.c_str(), NS::UTF8StringEncoding), nullptr, &error);
+
+    if (!library)
+    {
+        throw std::runtime_error(
+            error ? error->localizedDescription()->utf8String()
+                  : "Kernel compilation failed");
+    }
+
+    MTL::Function *function = library->newFunction(NS::String::string(name.c_str(), NS::UTF8StringEncoding));
+
+    if (!function)
+    {
+        library->release();
+        throw std::runtime_error(
+            "Kernel not found: " + name);
+    }
+
+    // now that function written in metal code is compiled, create the compute pipeline
+
+    error = nullptr;
+    MTL::ComputePipelineState *pipeline = device_->newComputePipelineState(function, &error);
+    function->release();
+    library->release();
+    if (!pipeline)
+    {
+        throw std::runtime_error(
+            error ? error->localizedDescription()->utf8String()
+                  : "Pipeline creation failed");
+    }
+
+    pipelines_[name] = pipeline;
+}
+
+MTL::ComputePipelineState *metal_context::get_pipeline(const std::string &name) const
+{
+    return pipelines_.at(name);
+}
+
+metal_context& metal_context::instance(){
+    static metal_context context;
+    return context;
+}

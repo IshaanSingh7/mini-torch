@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_metal_storage.dir/tests/backend/metal/test_metal_storage.cpp.o -o test_metal_storage  libmini_torch.a -framework Metal -framework Foundation -framework QuartzCore

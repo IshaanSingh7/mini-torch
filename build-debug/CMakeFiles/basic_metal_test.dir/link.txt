@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/basic_metal_test.dir/tests/backend/metal/basic_metal_test.cpp.o -o basic_metal_test  libmini_torch.a -framework Metal -framework Foundation -framework QuartzCore

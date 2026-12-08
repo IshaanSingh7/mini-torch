@@ -10,6 +10,8 @@ add_library(mini_torch
     src/core/tensor.cpp
     src/core/broadcasting.cpp
     src/core/tensor_impl.cpp
+    src/core/tensor_storage.cpp
+
     src/autograd/node.cpp
     src/autograd/nodes/add_node.cpp
     src/autograd/nodes/mul_node.cpp
@@ -21,19 +23,21 @@ add_library(mini_torch
     src/autograd/nodes/mean_node.cpp
     src/autograd/nodes/scalar_mul_node.cpp
     src/autograd/nodes/scalar_div_node.cpp
+
     src/nn/linear.cpp
     src/nn/sequential.cpp
     src/nn/relu.cpp
     src/nn/module.cpp
     src/nn/loss.cpp
+
     src/optim/optimizer.cpp
     src/optim/sgd.cpp
 )
 
 target_include_directories(mini_torch
     PUBLIC
-        include
-        include/metal-cpp
+    include
+    include/metal-cpp
 )
 
 # linking required Apple frameworks
@@ -41,16 +45,17 @@ if(APPLE)
     find_library(METAL_FRAMEWORK Metal REQUIRED)
     find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
     find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
-    
+
     target_link_libraries(mini_torch
         PRIVATE
-            ${METAL_FRAMEWORK}
-            ${FOUNDATION_FRAMEWORK}
-            ${QUARTZCORE_FRAMEWORK}
+        ${METAL_FRAMEWORK}
+        ${FOUNDATION_FRAMEWORK}
+        ${QUARTZCORE_FRAMEWORK}
     )
 
     target_sources(mini_torch PRIVATE
         src/backend/metal/metal_context.cpp
+        src/backend/metal/metal_ops.cpp
     )
 
     add_executable(basic_metal_test
@@ -58,6 +63,30 @@ if(APPLE)
     )
 
     target_link_libraries(basic_metal_test PRIVATE
+        mini_torch
+    )
+
+    add_executable(test_metal_storage
+        tests/backend/metal/test_metal_storage.cpp
+    )
+
+    target_link_libraries(test_metal_storage PRIVATE
+        mini_torch
+    )
+
+    add_executable(test_metal_tensor
+        tests/backend/metal/test_metal_tensor.cpp
+    )
+
+    target_link_libraries(test_metal_tensor PRIVATE
+        mini_torch
+    )
+
+    add_executable(test_metal_add
+        tests/backend/metal/test_metal_add.cpp
+    )
+
+    target_link_libraries(test_metal_add PRIVATE
         mini_torch
     )
 endif()
@@ -69,7 +98,7 @@ add_executable(basic
 
 target_link_libraries(basic
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 # Tests
@@ -110,42 +139,42 @@ add_executable(test_training_mnist
 
 target_link_libraries(test_sgd
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_tensor
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_nodes
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_broadcast
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_sequential
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_training_xor
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_training_linear
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 target_link_libraries(test_training_mnist
     PRIVATE
-        mini_torch
+    mini_torch
 )
 
 add_test(
@@ -186,4 +215,11 @@ add_test(
 add_test(
     NAME training_mnist_test
     COMMAND test_training_mnist
+)
+
+set_tests_properties(
+    training_linear_test
+    training_mnist_test
+    PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )

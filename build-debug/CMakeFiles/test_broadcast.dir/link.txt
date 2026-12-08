@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -arch arm64 -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_broadcast.dir/tests/core/test_broadcast.cpp.o -o test_broadcast  libmini_torch.a -framework Metal -framework Foundation -framework QuartzCore

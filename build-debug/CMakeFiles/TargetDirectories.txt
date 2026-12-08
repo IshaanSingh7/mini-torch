@@ -1,0 +1,17 @@
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/mini_torch.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/basic_metal_test.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_metal_storage.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_metal_tensor.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_metal_add.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/basic.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_sgd.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_tensor.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_nodes.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_broadcast.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_sequential.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_training_xor.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_training_linear.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test_training_mnist.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/test.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/edit_cache.dir
+/Users/ishaan/Projects/mini-torch/build-debug/CMakeFiles/rebuild_cache.dir

@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include "mini_torch/core/tensor.h"
 #include "mini_torch/core/tensor_impl.h"
+#include "mini_torch/backend/metal/metal_context.h"
+#include "mini_torch/backend/metal/metal_ops.h"
 #include "mini_torch/core/broadcasting.h"
 #include "mini_torch/autograd/grad_mode.h"
 #include "mini_torch/autograd/nodes/add_node.h"
@@ -23,10 +25,11 @@ tensor::tensor()
 
 tensor::tensor(
     std::vector<int> dims,
-    bool requires_grad)
+    bool requires_grad,
+    device dev)
     : impl(std::make_shared<tensor_impl>(
           std::move(dims),
-          requires_grad))
+          requires_grad, dev))
 {
 }
 
@@ -198,14 +201,47 @@ const float &tensor::at(const std::vector<int> &index) const
 
 tensor tensor::operator+(const tensor &other) const
 {
-    tensor result = broadcast_binary_op(
-        *this, other,
-        [](float a, float b)
-        { return a + b; });
+
+    if (get_device() != other.get_device())
+    {
+        throw std::runtime_error("Device Mismatch!");
+    }
 
     bool track_grad =
         grad_enabled && (requires_grad() || other.requires_grad());
 
+    if (get_device() == device::metal)
+    {
+        if (shape() != other.shape())
+        {
+            throw std::runtime_error(
+                "Metal broadcasting not yet supported");
+        }
+
+        if (track_grad)
+        {
+            throw std::runtime_error(
+                "Metal autograd not yet supported");
+        }
+
+        tensor result(shape(), track_grad, get_device());
+        auto &context = metal_context::instance();
+
+        context.load_kernel("src/backend/metal/kernels/vector_add.metal", "vector_add");
+        metal_ops::add(
+            context,
+            impl->storage_->metal_buffer(),
+            other.impl->storage_->metal_buffer(),
+            result.impl->storage_->metal_buffer(),
+            size());
+
+        return result;
+    }
+
+    tensor result = broadcast_binary_op(
+        *this, other,
+        [](float a, float b)
+        { return a + b; });
     if (track_grad)
     {
         result.impl->set_requires_grad(true);
@@ -280,8 +316,8 @@ tensor tensor::operator*(float scalar) const
 {
     tensor result(impl->shape(), (grad_enabled && requires_grad()));
 
-    auto &destination = result.impl->data();
-    auto &source = impl->data();
+    auto *destination = result.impl->data();
+    auto *source = impl->data();
 
     for (std::size_t i = 0; i < impl->size(); ++i)
     {
@@ -303,8 +339,8 @@ tensor tensor::operator/(float scalar) const
 
     tensor result(impl->shape(), (grad_enabled && requires_grad()));
 
-    auto &destination = result.impl->data();
-    const auto &source = impl->data();
+    auto *destination = result.impl->data();
+    const auto *source = impl->data();
 
     for (std::size_t i = 0; i < impl->size(); ++i)
     {
@@ -332,8 +368,8 @@ tensor tensor::sum() const
         throw std::runtime_error("Cannot calculate mean of empty tensor");
     float total = 0.0f;
 
-    const auto &source = impl->data();
-    std::size_t size = source.size();
+    const auto *source = impl->data();
+    std::size_t size = impl->size();
 
     for (std::size_t i = 0; i < size; ++i)
     {
@@ -352,8 +388,8 @@ tensor tensor::sum() const
 
 tensor tensor::mean() const
 {
-    const auto &source = impl->data();
-    std::size_t size = source.size();
+    const auto *source = impl->data();
+    std::size_t size = impl->size();
     float total = 0.0f;
 
     for (std::size_t i = 0; i < size; ++i)
@@ -426,9 +462,9 @@ tensor tensor::matmul(const tensor &other) const
 
     tensor result(result_shape, track_grad);
 
-    const auto &x_source = impl->data();
-    const auto &y_source = other.impl->data();
-    auto &destination = result.impl->data();
+    const auto *x_source = impl->data();
+    const auto *y_source = other.impl->data();
+    auto *destination = result.impl->data();
 
     // Number of elements in each matrix.
     std::size_t x_matrix_size =
@@ -446,11 +482,11 @@ tensor tensor::matmul(const tensor &other) const
         std::size_t y_offset = b * y_matrix_size;
         std::size_t result_offset = b * result_matrix_size;
 
-// In the reordered algorithm (ikj order), you compute the matrix multiplication as a 
-// sum of outer products or partial contributions:Pick a row $i$ of Matrix $A$ and a column position $p$.
-// Grab the single scalar value $x = A[i][p]$.Multiply that 
-// scalar $x$ across the entire $p$-th row of Matrix $B$ ($B[p][0 \dots n-1]$) and 
-// add those values directly into the corresponding positions in row $i$ of the result matrix.
+        // In the reordered algorithm (ikj order), you compute the matrix multiplication as a
+        // sum of outer products or partial contributions:Pick a row $i$ of Matrix $A$ and a column position $p$.
+        // Grab the single scalar value $x = A[i][p]$.Multiply that
+        // scalar $x$ across the entire $p$-th row of Matrix $B$ ($B[p][0 \dots n-1]$) and
+        // add those values directly into the corresponding positions in row $i$ of the result matrix.
 
         for (int i = 0; i < m; ++i)
         {
@@ -494,9 +530,8 @@ tensor tensor::relu() const
     bool track_grad = grad_enabled && requires_grad();
     tensor result(impl->shape(), track_grad);
 
-    const auto &source = impl->data();
-    auto &destination = result.impl->data();
-
+    const auto *source = impl->data();
+    auto *destination = result.impl->data();
 
     for (std::size_t i = 0; i < impl->size(); i++)
     {
@@ -548,8 +583,8 @@ tensor tensor::transpose() const
 
     tensor result(result_shape);
 
-    const auto &source = impl->data();
-    auto &destination = result.impl->data();
+    const auto *source = impl->data();
+    auto *destination = result.impl->data();
 
     std::size_t rows = x_shape[rank - 2];
     std::size_t cols = x_shape[rank - 1];
@@ -583,8 +618,6 @@ tensor tensor::transpose() const
 tensor one_hot(const tensor &labels, int num_classes)
 {
     tensor encoded({static_cast<int>(labels.size()), num_classes});
-    // const auto &source = labels.impl->data();
-    // auto &destination = encoded.impl->data();
 
     for (std::size_t row = 0; row < labels.size(); ++row)
     {
@@ -599,22 +632,26 @@ tensor one_hot(const tensor &labels, int num_classes)
     return encoded;
 }
 
-tensor tensor::select_rows(const std::vector<size_t> &indices){
+tensor tensor::select_rows(const std::vector<size_t> &indices)
+{
     int row_size = 1;
-    for(std::size_t i = shape().size()-1; i>0; --i){
-        row_size*=shape()[i];
+    for (std::size_t i = shape().size() - 1; i > 0; --i)
+    {
+        row_size *= shape()[i];
     }
 
     std::vector<int> output_shape = shape();
     output_shape[0] = indices.size();
     tensor result(output_shape, false);
 
-    const auto &source = impl->data();
-    auto &destination = result.impl->data();
+    const auto *source = impl->data();
+    auto *destination = result.impl->data();
 
-    for(std::size_t i = 0; i<indices.size(); ++i){
-        for(std::size_t j = 0; j<row_size;++j){
-            destination[i*row_size + j] = source[indices[i]*row_size + j];
+    for (std::size_t i = 0; i < indices.size(); ++i)
+    {
+        for (std::size_t j = 0; j < row_size; ++j)
+        {
+            destination[i * row_size + j] = source[indices[i] * row_size + j];
         }
     }
 
@@ -624,4 +661,9 @@ tensor tensor::select_rows(const std::vector<size_t> &indices){
 bool tensor::is_same(const tensor &other) const
 {
     return impl == other.impl;
+}
+
+device tensor::get_device() const
+{
+    return impl->get_device();
 }

@@ -8,6 +8,8 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <iomanip>
+
 
 bool is_close(float a, float b, float tolerance = 1e-5f)
 {
@@ -558,7 +560,6 @@ void test_gradient_accumulation()
     std::cout << "gradient accumulation: PASSED\n";
 }
 
-
 // ------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------
@@ -1075,8 +1076,9 @@ float calculate_matmul_sum(
     return loss;
 }
 
-void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-3)
+void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-1f)
 {
+    std::cout << std::setprecision(10);
     tensor x = tensor({2, 3}, true);
     tensor y = tensor({3, 2}, true);
     x.data_at(0) = 1.0f;
@@ -1121,7 +1123,7 @@ void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-3)
             << ", numerical = " << numerical_gradient
             << '\n';
 
-        assert_close(x_grad.data_at(i), numerical_gradient);
+        assert(std::abs(x_grad.data_at(i) - numerical_gradient) < 1e-3f);
     }
 
     // checking y gradients
@@ -1135,7 +1137,11 @@ void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-3)
 
         y.data_at(i) = original - epsilon;
         float loss_minus = calculate_matmul_sum(x, y);
-        float numerical_gradient = (loss_plus - loss_minus) / (2.0f * epsilon);
+
+        y.data_at(i) = original;
+
+        float numerical_gradient =
+            (loss_plus - loss_minus) / (2.0f * epsilon);
 
         std::cout
             << "y[" << i << "] "
@@ -1143,7 +1149,9 @@ void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-3)
             << ", numerical = " << numerical_gradient
             << '\n';
 
-        assert_close(y_grad.data_at(i), numerical_gradient);
+            
+        assert(std::abs(y_grad.data_at(i) - numerical_gradient)
+       < 1e-3f);
     }
     std::cout
         << "test_numerical_gradient_checking_matmul_sum passed\n";

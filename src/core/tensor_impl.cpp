@@ -6,11 +6,12 @@
 
 tensor_impl::tensor_impl(
     std::vector<int> dims,
-    bool requires_grad)
+    bool requires_grad,
+    device dev)
     : shape_(std::move(dims)),
       requires_grad_(requires_grad)
 {
-    data_.resize(total_elements(), 0.0f);
+    storage_ = std::make_shared<tensor_storage>(total_elements(), dev);
 
     strides_.resize(shape_.size());
 
@@ -35,14 +36,16 @@ const std::vector<int> &tensor_impl::shape() const
     return this->shape_;
 }
 
-std::vector<float> &tensor_impl::data()
+float *tensor_impl::data()
 {
-    return this->data_;
+    return storage_->data();
 }
-const std::vector<float> &tensor_impl::data() const
+
+const float *tensor_impl::data() const
 {
-    return this->data_;
+    return std::as_const(*storage_).data();
 }
+
 const std::vector<int> &tensor_impl::strides() const
 {
     return this->strides_;
@@ -64,7 +67,7 @@ std::size_t tensor_impl::total_elements() const
 
 std::size_t tensor_impl::size() const
 {
-    return data_.size();
+    return total_elements();
 }
 
 bool tensor_impl::requires_grad() const
@@ -122,7 +125,7 @@ void tensor_impl::zero_grad()
         return;
     }
 
-    auto &destination = grad_->data();
+    auto *destination = grad_->data();
     for (std::size_t i = 0; i < grad_->size(); ++i)
     {
         destination[i] = 0.0f;
@@ -153,8 +156,8 @@ void tensor_impl::accumulate_grad(const std::shared_ptr<tensor_impl> &grad)
         grad_ = std::make_shared<tensor_impl>(shape(), false);
     }
 
-    auto &destination = grad_->data();
-    const auto &source = grad->data();
+    auto *destination = grad_->data();
+    const auto *source = grad->data();
 
     for (std::size_t i = 0; i < size(); ++i)
     {
@@ -193,7 +196,7 @@ std::vector<float> tensor_impl::get(const std::vector<int> &index)
 {
 
     std::size_t offset = compute_offset(index);
-
+    const auto &source = data();
     std::size_t slice_size = 1;
 
     for (std::size_t i = index.size(); i < shape_.size(); ++i)
@@ -202,10 +205,9 @@ std::vector<float> tensor_impl::get(const std::vector<int> &index)
     }
 
     return std::vector<float>(
-        data_.begin() + offset,
-        data_.begin() + offset + slice_size);
+        source + offset,
+        source + offset + slice_size);
 }
-
 
 void tensor_impl::set(const std::vector<int> &index, float value)
 {
@@ -214,7 +216,7 @@ void tensor_impl::set(const std::vector<int> &index, float value)
         throw std::out_of_range("at() requires a full index");
     }
 
-    data_[compute_offset(index)] = value;
+    data()[compute_offset(index)] = value;
 }
 
 float &tensor_impl::at(const std::vector<int> &index)
@@ -224,7 +226,7 @@ float &tensor_impl::at(const std::vector<int> &index)
         throw std::out_of_range("at() requires a full index");
     }
 
-    return data_[compute_offset(index)];
+    return data()[compute_offset(index)];
 }
 
 const float &tensor_impl::at(const std::vector<int> &index) const
@@ -234,7 +236,12 @@ const float &tensor_impl::at(const std::vector<int> &index) const
         throw std::out_of_range("at() requires a full index");
     }
 
-    return data_[compute_offset(index)];
+    return data()[compute_offset(index)];
 }
 
 std::atomic<std::size_t> tensor_impl::live_count{0};
+
+device tensor_impl::get_device() const
+{
+    return storage_->get_device();
+}

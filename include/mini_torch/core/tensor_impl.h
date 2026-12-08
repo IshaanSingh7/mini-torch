@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <memory>
 #include <atomic>
+#include "mini_torch/core/tensor_storage.h"
+#include "mini_torch/core/device.h"
 
 class node;
 class tensor;
@@ -14,7 +16,8 @@ class tensor_impl
 public:
     explicit tensor_impl(
         std::vector<int> dims,
-        bool requires_grad = false);
+        bool requires_grad = false,
+        device dev = device::cpu);
 
     static std::atomic<std::size_t> live_count;
     ~tensor_impl();
@@ -28,8 +31,9 @@ public:
     const float &at(const std::vector<int> &index) const;
 
     const std::vector<int> &shape() const;
-    std::vector<float> &data();
-    const std::vector<float> &data() const;
+    float *data();
+    const float *data() const;
+
     const std::vector<int> &strides() const;
     std::shared_ptr<tensor_impl> grad() const;
     bool has_grad() const;
@@ -43,8 +47,11 @@ public:
     void set_requires_grad(const bool condition);
     std::vector<int> index_from_flat(std::size_t flat_index) const;
 
+    device get_device() const;
+
 private:
-    std::vector<float> data_;
+    std::shared_ptr<tensor_storage> storage_;
+
     std::vector<int> shape_;
     std::vector<int> strides_;
     bool requires_grad_;

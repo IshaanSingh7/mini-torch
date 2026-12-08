@@ -1,0 +1,172 @@
+Start testing: Dec 05 19:04 CST
+----------------------------------------------------------
+1/7 Testing: sgd_test
+1/7 Test: sgd_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_sgd"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"sgd_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+SGD step test passed!
+SGD zero_grad test passed!
+All SGD tests passed!
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"sgd_test" end time: Dec 05 19:04 CST
+"sgd_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/7 Testing: tensor_test
+2/7 Test: tensor_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_tensor"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"tensor_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+construction: PASSED
+set/at: PASSED
+get: PASSED
+3D indexing: PASSED
+addition: PASSED
+subtraction: PASSED
+multiplication: PASSED
+division: PASSED
+sum: PASSED
+relu: PASSED
+invalid indexing: PASSED
+const access: PASSED
+requires grad: PASSED 
+null grad: PASSED 
+add backward: PASSED
+
+All tensor tests passed!
+a: 2.000000
+a * a: 4.000000
+<end of output>
+Test time =   0.13 sec
+----------------------------------------------------------
+Test Passed.
+"tensor_test" end time: Dec 05 19:04 CST
+"tensor_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/7 Testing: nodes_test
+3/7 Test: nodes_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_nodes"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"nodes_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+add_node: PASSED
+mul_node: PASSED
+sub_node: PASSED
+div_node: PASSED
+full mul backward: PASSED
+full add backward: PASSED
+full div backward: PASSED
+full sub backward: PASSED
+chained mul -> relu backward: PASSED
+gradient accumulation: PASSED
+
+All node tests PASSED!
+test_matmul_backward_2d passed
+test_matmul_only_x_requires_grad passed
+test_matmul_only_y_requires_grad passed
+test_matmul_backward_batched passed
+
+All matmul differentiation tests passed!
+sum node test complete!
+test_mean_backward passed
+x[0] autograd = 4, numerical = 3.99995
+x[1] autograd = 5, numerical = 4.99964
+numerical gradient checking passed!
+x[0] autograd = 15, numerical = 15
+x[1] autograd = 19, numerical = 18.99993896
+x[2] autograd = 23, numerical = 22.99987793
+x[3] autograd = 15, numerical = 15
+x[4] autograd = 19, numerical = 18.99993896
+x[5] autograd = 23, numerical = 22.99987793
+y[0] autograd = 5, numerical = 5
+y[1] autograd = 5, numerical = 5
+y[2] autograd = 7, numerical = 7.00012207
+y[3] autograd = 7, numerical = 7.00012207
+y[4] autograd = 9, numerical = 9.000244141
+y[5] autograd = 9, numerical = 8.999938965
+test_numerical_gradient_checking_matmul_sum passed
+<end of output>
+Test time =   0.13 sec
+----------------------------------------------------------
+Test Passed.
+"nodes_test" end time: Dec 05 19:04 CST
+"nodes_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/7 Testing: broadcast_test
+4/7 Test: broadcast_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_broadcast"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"broadcast_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+All broadcasting gradient tests passed!
+<end of output>
+Test time =   0.13 sec
+----------------------------------------------------------
+Test Passed.
+"broadcast_test" end time: Dec 05 19:04 CST
+"broadcast_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/7 Testing: sequential_test
+5/7 Test: sequential_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_sequential"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"sequential_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+Sequential test passed!
+<end of output>
+Test time =   0.14 sec
+----------------------------------------------------------
+Test Passed.
+"sequential_test" end time: Dec 05 19:04 CST
+"sequential_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/7 Testing: training_xor_test
+6/7 Test: training_xor_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_training_xor"
+Directory: /Users/ishaan/Projects/mini-torch/build-debug
+"training_xor_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+Epoch 1 | Loss: 2.163321
+Epoch 999 | Loss: 0.164883
+% correct: 72.399994
+<end of output>
+Test time =   1.42 sec
+----------------------------------------------------------
+Test Passed.
+"training_xor_test" end time: Dec 05 19:04 CST
+"training_xor_test" time elapsed: 00:00:01
+----------------------------------------------------------
+
+7/7 Testing: training_linear_test
+7/7 Test: training_linear_test
+Command: "/Users/ishaan/Projects/mini-torch/build-debug/test_training_linear"
+Directory: /Users/ishaan/Projects/mini-torch
+"training_linear_test" start time: Dec 05 19:04 CST
+Output:
+----------------------------------------------------------
+MSE on test dataset: 0.031348
+<end of output>
+Test time =   6.63 sec
+----------------------------------------------------------
+Test Passed.
+"training_linear_test" end time: Dec 05 19:04 CST
+"training_linear_test" time elapsed: 00:00:06
+----------------------------------------------------------
+
+End testing: Dec 05 19:04 CST

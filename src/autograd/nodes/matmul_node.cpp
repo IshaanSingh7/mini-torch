@@ -15,10 +15,6 @@ void matmul_node::backward(const tensor &upstream_gradient)
 
         tensor x_gradient = upstream_gradient.matmul(y.transpose());
         x.accumulate_grad(x_gradient);
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(x_gradient);
-        }
     }
 
     if (y.requires_grad())
@@ -26,10 +22,9 @@ void matmul_node::backward(const tensor &upstream_gradient)
         tensor y_gradient = x.transpose().matmul(upstream_gradient);
 
         y.accumulate_grad(y_gradient);
-
-        if (y.has_grad_fn())
-        {
-            y.grad_fn()->backward(y_gradient);
-        }
     }
 }
+
+std::vector<tensor> matmul_node::inputs() const{
+    return {x,y};
+};

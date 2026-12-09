@@ -8,18 +8,23 @@
 
 void assert_close(float actual, float expected, float tolerance = 1e-5f)
 {
+    if (!(std::fabs(actual - expected) < tolerance))
+    {
+        std::cerr << "Expected: " << expected
+                  << ", Actual: " << actual << '\n';
+    }
     assert(std::fabs(actual - expected) < tolerance);
 }
 
 void assert_shape(
-    const tensor& x,
-    const std::vector<int>& expected)
+    const tensor &x,
+    const std::vector<int> &expected)
 {
     assert(x.shape() == expected);
 }
 
 void assert_all_close(
-    const tensor& x,
+    const tensor &x,
     float expected,
     float tolerance = 1e-5f)
 {
@@ -350,7 +355,6 @@ void test_broadcast_gradient_accumulation()
     assert_all_close(x.grad(), 6.0f);
     assert_all_close(y.grad(), 12.0f);
 }
-
 
 // void test_linear(){
 //     linear layer = linear(4, 2);

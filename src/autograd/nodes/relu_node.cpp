@@ -24,9 +24,8 @@ void relu_node::backward(const tensor &upstream_gradient)
             }
         }
         x.accumulate_grad(result);
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(result);
-        }
     }
 }
+std::vector<tensor> relu_node::inputs() const{
+    return {x};
+};

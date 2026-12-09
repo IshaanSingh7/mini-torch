@@ -1,8 +1,0 @@
-sgd_test 2 0.107388
-tensor_test 2 0.0633096
-nodes_test 2 0.0660389
-broadcast_test 2 0.0671085
-sequential_test 2 0.0692405
-training_xor_test 2 0.707738
-training_linear_test 2 3.31596
----

@@ -15,11 +15,6 @@ void add_node::backward(const tensor &upstream_gradient)
             sum_to_shape(upstream_gradient, x.shape());
 
         x.accumulate_grad(x_gradient);
-
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(x_gradient);
-        }
     }
 
     if (y.requires_grad())
@@ -28,10 +23,10 @@ void add_node::backward(const tensor &upstream_gradient)
             sum_to_shape(upstream_gradient, y.shape());
 
         y.accumulate_grad(y_gradient);
-
-        if (y.has_grad_fn())
-        {
-            y.grad_fn()->backward(y_gradient);
-        }
     }
 }
+
+std::vector<tensor> add_node::inputs() const
+{
+    return {x, y};
+};

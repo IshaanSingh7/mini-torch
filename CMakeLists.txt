@@ -135,6 +135,10 @@ add_executable(test_training_mnist
     tests/integration/test_training_mnist.cpp
 )
 
+add_executable(test_rev_top_autograd
+    tests/autograd/test_rev_top_autograd.cpp
+)
+
 
 
 target_link_libraries(test_sgd
@@ -177,6 +181,11 @@ target_link_libraries(test_training_mnist
     mini_torch
 )
 
+target_link_libraries(test_rev_top_autograd
+    PRIVATE
+    mini_torch
+)
+
 add_test(
     NAME sgd_test
     COMMAND test_sgd
@@ -215,6 +224,11 @@ add_test(
 add_test(
     NAME training_mnist_test
     COMMAND test_training_mnist
+)
+
+add_test(
+    NAME rev_top_autograd_test
+    COMMAND test_rev_top_autograd
 )
 
 set_tests_properties(

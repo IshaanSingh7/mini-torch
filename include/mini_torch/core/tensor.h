@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstddef>
 #include <memory>
+#include <unordered_set>
 #include "mini_torch/core/device.h"
 
 class tensor_impl;
@@ -60,6 +61,8 @@ public:
 private:
     explicit tensor(std::shared_ptr<tensor_impl> impl);
     std::shared_ptr<tensor_impl> impl;
+
+    void build_topological_order(std::unordered_set<tensor_impl*>& visited, std::vector<tensor>& order) const;
 };
 
 tensor one_hot(const tensor &labels, int num_classes);

@@ -10,7 +10,6 @@
 #include <iostream>
 #include <iomanip>
 
-
 bool is_close(float a, float b, float tolerance = 1e-5f)
 {
     return std::fabs(a - b) < tolerance;
@@ -25,6 +24,13 @@ void assert_tensor_values(
 
     for (std::size_t i = 0; i < expected.size(); ++i)
     {
+        if (!is_close(t.data_at(i), expected[i], tolerance))
+        {
+            std::cerr << "Index: " << i
+                      << ", Expected: " << expected[i]
+                      << ", Actual: " << t.data_at(i)
+                      << '\n';
+        }
         assert(is_close(t.data_at(i), expected[i], tolerance));
     }
 }
@@ -1149,9 +1155,7 @@ void test_numerical_gradient_checking_matmul_sum(float epsilon = 1e-1f)
             << ", numerical = " << numerical_gradient
             << '\n';
 
-            
-        assert(std::abs(y_grad.data_at(i) - numerical_gradient)
-       < 1e-3f);
+        assert(std::abs(y_grad.data_at(i) - numerical_gradient) < 1e-3f);
     }
     std::cout
         << "test_numerical_gradient_checking_matmul_sum passed\n";

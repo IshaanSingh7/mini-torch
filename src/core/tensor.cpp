@@ -1,6 +1,7 @@
 #include <utility>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_set>
 #include "mini_torch/core/tensor.h"
 #include "mini_torch/core/tensor_impl.h"
 #include "mini_torch/backend/metal/metal_context.h"
@@ -157,21 +158,34 @@ const std::vector<int> &tensor::shape() const
 
 void tensor::backward()
 {
-    if (!impl->grad_fn())
-    {
-        return;
-    }
-
     no_grad_guard guard;
+    std::unordered_set<tensor_impl *> visited;
+    std::vector<tensor> order;
 
-    tensor upstream(impl->shape());
+    build_topological_order(visited, order);
 
-    for (std::size_t i = 0; i < impl->size(); ++i)
+    for (auto &t : order)
     {
-        upstream.data_at(i) = 1.0f;
+        if (t.impl->has_grad_fn())
+        {
+            t.zero_grad();
+        }
     }
 
-    impl->grad_fn()->backward(upstream);
+    tensor initial_grad(shape(), false, get_device());
+
+    for (std::size_t i = 0; i < size(); ++i)
+    {
+        initial_grad.data_at(i) = 1.0f;
+    }
+
+    accumulate_grad(initial_grad);
+
+    for(auto it = order.rbegin(); it != order.rend(); ++it){
+        if(it->impl->has_grad_fn()){
+            it->impl->grad_fn()->backward(it->grad());
+        }
+    }
 }
 
 void tensor::set_grad(const tensor &grad)
@@ -227,7 +241,7 @@ tensor tensor::operator+(const tensor &other) const
         tensor result(shape(), track_grad, get_device());
         auto &context = metal_context::instance();
 
-        context.load_kernel("src/backend/metal/kernels/vector_add.metal", "vector_add");
+        context.load_kernel("src/backend/metal/kernels/elementwise.metal", "vector_add");
         metal_ops::add(
             context,
             impl->storage_->metal_buffer(),
@@ -666,4 +680,22 @@ bool tensor::is_same(const tensor &other) const
 device tensor::get_device() const
 {
     return impl->get_device();
+}
+
+void tensor::build_topological_order(std::unordered_set<tensor_impl *> &visited, std::vector<tensor> &order) const
+{
+    if (visited.count(impl.get()))
+    {
+        return;
+    }
+    visited.insert(impl.get());
+    if (impl->has_grad_fn())
+    {
+
+        for (auto &input : (impl->grad_fn())->inputs())
+        {
+            input.build_topological_order(visited, order);
+        }
+    }
+    order.push_back(*this); // adding tensor to visited AFTER if statement allows leafs to be added as well
 }

@@ -20,9 +20,9 @@ void mean_node::backward(const tensor &upstream_gradient)
             result.data_at(i) = gradient;
         }
         x.accumulate_grad(result);
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(result);
-        }
     }
 }
+
+std::vector<tensor> mean_node::inputs() const{
+    return {x};
+};

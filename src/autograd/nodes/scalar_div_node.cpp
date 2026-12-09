@@ -13,10 +13,10 @@ void scalar_div_node::backward(const tensor &upstream_gradient)
         tensor x_gradient = upstream_gradient / scalar_;
 
         x.accumulate_grad(x_gradient);
-
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(x_gradient);
-        }
     }
 }
+
+std::vector<tensor> scalar_div_node::inputs() const
+{
+    return {x};
+};

@@ -150,11 +150,13 @@ std::vector<int> tensor_impl::index_from_flat(
 
 void tensor_impl::accumulate_grad(const std::shared_ptr<tensor_impl> &grad)
 {
-
-    if (grad_ == nullptr)
-    {
-        grad_ = std::make_shared<tensor_impl>(shape(), false);
+    if (grad->get_device() != get_device()){
+        throw std::runtime_error("Gradient device mismatch!");
     }
+        if (grad_ == nullptr)
+        {
+            grad_ = std::make_shared<tensor_impl>(shape(), false, get_device());
+        }
 
     auto *destination = grad_->data();
     const auto *source = grad->data();

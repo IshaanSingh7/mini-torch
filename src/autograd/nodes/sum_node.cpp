@@ -17,9 +17,9 @@ void sum_node::backward(const tensor &upstream_gradient)
             result.data_at(i) = upstream_gradient.data_at(0);
         }
         x.accumulate_grad(result);
-        if (x.has_grad_fn())
-        {
-            x.grad_fn()->backward(result);
-        }
     }
 }
+
+std::vector<tensor> sum_node::inputs() const{
+    return {x};
+};

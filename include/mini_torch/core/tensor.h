@@ -5,6 +5,10 @@
 #include <memory>
 #include <unordered_set>
 #include "mini_torch/core/device.h"
+#include "mini_torch/core/binary_operation.h"
+#include "mini_torch/core/unary_operation.h"
+#include <Metal/Metal.hpp>
+#include "mini_torch/core/init_mode.h"
 
 class tensor_impl;
 class node;
@@ -15,12 +19,14 @@ public:
     explicit tensor(
         std::vector<int> dimensions,
         bool requires_grad = false,
-        device dev = device::cpu);
+        device dev = device::cpu,
+        init_mode initialization = init_mode::zeros);
 
     std::size_t total_elements() const;
     std::size_t size() const;
     bool requires_grad() const;
     const std::vector<int> &shape() const;
+    const std::vector<std::size_t> &strides() const;
 
     std::vector<float> get(const std::vector<int> &index);
     void set(const std::vector<int> &index, float value);
@@ -38,6 +44,7 @@ public:
     tensor mean() const;
     tensor matmul(const tensor &other) const;
     tensor relu() const;
+    tensor relu_mask() const;
     tensor transpose() const;
 
     tensor grad() const;
@@ -58,11 +65,28 @@ public:
 
     device get_device() const;
 
+    MTL::Buffer *metal_buffer() const;
+
+    float *data();
+    const float *data() const;
+
+    std::size_t storage_offset() const;
+
+    bool is_contiguous() const;
+    void axpy_(const tensor &other, float alpha);
+
 private:
     explicit tensor(std::shared_ptr<tensor_impl> impl);
     std::shared_ptr<tensor_impl> impl;
 
-    void build_topological_order(std::unordered_set<tensor_impl*>& visited, std::vector<tensor>& order) const;
+    void build_topological_order(std::unordered_set<tensor_impl *> &visited, std::vector<tensor> &order) const;
+
+    template <typename NodeType, typename CPUOp>
+    tensor binary_op(const tensor &other, CPUOp cpu_op, binary_operation operation) const;
+    tensor metal_binary_op(const tensor &other, binary_operation operation) const;
+
+    template <typename CPUOp>
+    tensor unary_op(CPUOp cpu_op, unary_operation operation) const;
 };
 
 tensor one_hot(const tensor &labels, int num_classes);

@@ -11,8 +11,7 @@ void mul_node::backward(const tensor &upstream_gradient)
 
     if (x.is_same(y) && x.requires_grad())
     {
-        tensor gradient =
-            sum_to_shape((upstream_gradient * x) * 2.0f, x.shape());
+        tensor gradient = (upstream_gradient * x) * 2.0f;
 
         x.accumulate_grad(gradient);
 
@@ -32,6 +31,7 @@ void mul_node::backward(const tensor &upstream_gradient)
     }
 }
 
-std::vector<tensor> mul_node::inputs() const{
-    return {x,y};
+std::vector<tensor> mul_node::inputs() const
+{
+    return {x, y};
 };

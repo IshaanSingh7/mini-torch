@@ -1,26 +1,28 @@
 #include "mini_torch/core/tensor_storage.h"
 #include "mini_torch/backend/metal/metal_context.h"
 #include <algorithm>
-tensor_storage::tensor_storage(std::size_t size, device dev)
+tensor_storage::tensor_storage(std::size_t size, device dev, init_mode initialization)
     : device_(dev), size_(size)
 {
     if (size_ == 0)
-    {
         return;
-    }
 
     if (device_ == device::metal)
     {
         // create buffers on shared context instance
         auto &context = metal_context::instance();
         metal_buffer_ = context.device()->newBuffer(size_ * sizeof(float), MTL::ResourceStorageModeShared);
+
         if (!metal_buffer_)
         {
             throw std::runtime_error("Metal buffer allocation failed");
         }
 
-        float *ptr = static_cast<float *>(metal_buffer_->contents());
-        std::fill_n(ptr, size_, 0.0f);
+        if (initialization == init_mode::zeros)
+        {
+            float *ptr = static_cast<float *>(metal_buffer_->contents());
+            std::fill_n(ptr, size_, 0.0f);
+        }
     }
     else if (device_ == device::cpu)
     {
@@ -62,9 +64,10 @@ device tensor_storage::get_device() const
     return device_;
 }
 
-
-tensor_storage::~tensor_storage(){
-    if(metal_buffer_){
+tensor_storage::~tensor_storage()
+{
+    if (metal_buffer_)
+    {
         metal_buffer_->release();
     }
 }

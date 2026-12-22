@@ -15,6 +15,9 @@
 metal_context::metal_context()
 {
     device_ = MTL::CreateSystemDefaultDevice();
+    std::cout << "[METAL] Device: "
+              << device_->name()->utf8String()
+              << '\n';
     if (!device_)
     {
         throw std::runtime_error("No Metal device found!");
@@ -107,7 +110,49 @@ MTL::ComputePipelineState *metal_context::get_pipeline(const std::string &name) 
     return pipelines_.at(name);
 }
 
-metal_context& metal_context::instance(){
+metal_context &metal_context::instance()
+{
     static metal_context context;
     return context;
+}
+
+MTL::CommandBuffer *metal_context::get_command_buffer()
+{
+    if (!pending_buffer_)
+    {
+        pending_buffer_ = queue_->commandBuffer();
+        if (!pending_buffer_)
+            throw std::runtime_error("Command buffer creation failed");
+
+        pending_buffer_->retain();
+        pending_operations_ = 0;
+    }
+
+    return pending_buffer_;
+}
+
+void metal_context::finish_operation()
+{
+    ++pending_operations_;
+
+    if (pending_operations_ >= max_pending_operations_)
+    {
+        submit();
+    }
+}
+
+
+void metal_context::submit(){
+    if(!pending_buffer_)
+        return;
+    
+    reap_completed();
+
+    while(in_flight_.size() > max_in_flight_){
+        wait_for_oldest();
+    }
+
+    auto* buffer = pending_buffer_;
+
+    
 }

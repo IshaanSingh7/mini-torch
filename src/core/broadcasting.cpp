@@ -1,8 +1,74 @@
 #include "mini_torch/core/broadcasting.h"
 #include "mini_torch/core/tensor.h"
+#include "mini_torch/backend/metal/metal_ops.h"
 #include <stdexcept>
 #include <chrono>
 #include <iostream>
+
+broadcast_metadata make_broadcast_metadata(const tensor &x, const tensor &y)
+{
+    broadcast_metadata metadata;
+    metadata.shape = broadcast_shape(x.shape(), y.shape());
+    metadata.x_strides = broadcast_strides(x.shape(), x.strides(), metadata.shape);
+    metadata.y_strides = broadcast_strides(y.shape(), y.strides(), metadata.shape);
+    std::size_t size = 1;
+
+    for (std::size_t i = 0; i < metadata.shape.size(); ++i)
+    {
+        size *= metadata.shape[i];
+    }
+    metadata.size = size;
+    return metadata;
+}
+
+reduction_metadata make_reduction_metadata(const tensor &input, const std::vector<int> &target_shape)
+{
+    const auto &shape = input.shape();
+    const auto &strides = input.strides();
+    std::size_t rank = shape.size();
+
+    if (target_shape.size() > rank)
+    {
+        throw std::invalid_argument("Invalid reduction rank!");
+    }
+
+    std::size_t rank_difference = rank - target_shape.size();
+
+    reduction_metadata metadata;
+
+    metadata.output_shape.resize(rank, 1);
+    metadata.output_strides.resize(rank, 0);
+
+    metadata.reduction_shape.resize(rank, 1);
+    metadata.reduction_strides.resize(rank, 0);
+
+    for (std::size_t d = 0; d < rank; ++d)
+    {
+        int target_dim = d < rank_difference ? 1 : target_shape[d - rank_difference];
+        if (target_dim != 1 && target_dim != shape[d])
+        {
+            throw std::invalid_argument("Incompatible target dimensions!");
+        }
+
+        if (target_dim == shape[d])
+        {
+            // preserve this dimension
+            metadata.output_shape[d] = shape[d];
+            metadata.output_strides[d] = strides[d];
+        }
+        else
+        {
+            // reduce the dimension
+            metadata.reduction_shape[d] = shape[d];
+            metadata.reduction_strides[d] = strides[d];
+        }
+
+        metadata.output_size *= metadata.output_shape[d];
+        metadata.reduction_size *= metadata.reduction_shape[d];
+    }
+
+    return metadata;
+}
 
 std::vector<int> broadcast_shape(
     const std::vector<int> &x_shape,
@@ -41,43 +107,40 @@ std::vector<int> broadcast_shape(
     return result_shape;
 }
 
-std::vector<std::size_t> broadcast_strides(
-    const std::vector<int> &x_shape,
-    const std::vector<int> &result_shape)
+std::vector<std::size_t> broadcast_strides(const std::vector<int> &input_shape,
+                                           const std::vector<std::size_t> &input_strides,
+                                           const std::vector<int> &output_shape)
 {
-    std::size_t rank = result_shape.size();
-
-    if (x_shape.size() > rank)
+    std::size_t rank = output_shape.size();
+    if (input_shape.size() > rank)
     {
-        throw std::invalid_argument(
-            "Input rank exceeds result rank");
+        throw std::runtime_error("Invalid input rank!");
+    }
+
+    if (input_shape.size() != input_strides.size())
+    {
+        throw std::runtime_error("Invalid input strides!");
     }
 
     std::vector<std::size_t> strides(rank, 0);
 
-    std::size_t stride = 1;
-    std::size_t rank_difference =
-        rank - x_shape.size();
+    std::size_t rank_difference = rank - input_shape.size();
 
-    for (std::size_t i = x_shape.size(); i-- > 0;)
+    for (std::size_t i = 0; i < input_shape.size(); ++i)
     {
         std::size_t d = rank_difference + i;
 
-        if (x_shape[i] != result_shape[d] &&
-            x_shape[i] != 1)
+        if (input_shape[i] != output_shape[d] && input_shape[i] != 1)
         {
             throw std::invalid_argument(
                 "Incompatible broadcast dimensions");
         }
 
-        if (x_shape[i] != 1)
+        if (input_shape[i] != 1)
         {
-            strides[d] = stride;
+            strides[d] = input_strides[i];
         }
-
-        stride *= static_cast<std::size_t>(x_shape[i]);
     }
-
     return strides;
 }
 
@@ -90,81 +153,63 @@ tensor sum_to_shape(
         return input;
     }
 
-    const std::vector<int> &input_shape = input.shape();
+    auto metadata = make_reduction_metadata(input, target_shape);
+    tensor result(target_shape, false, input.get_device(), init_mode::uninitialized);
 
-    if (input_shape.size() < target_shape.size())
+    if (input.get_device() == device::metal)
     {
-        throw std::invalid_argument(
-            "Cannot sum tensor to a higher-rank shape");
+        metal_ops::reduce_sum(
+            metal_context::instance(),
+            input.metal_buffer(),
+            result.metal_buffer(),
+            metadata,
+            input.storage_offset());
+        return result;
     }
 
-    std::size_t rank = input_shape.size();
+    std::size_t rank = metadata.output_shape.size();
 
-    std::size_t rank_difference =
-        rank - target_shape.size();
-
-    for (std::size_t i = 0; i < target_shape.size(); ++i)
-    {
-        int input_dim = input_shape[rank_difference + i];
-        int target_dim = target_shape[i];
-
-        if (target_dim != 1 && target_dim != input_dim)
-        {
-            throw std::invalid_argument(
-                "Incompatible reduction dimensions");
-        }
-    }
-
-    tensor result(target_shape);
-
-    // Calculate contiguous strides for the input.
-    std::vector<std::size_t> input_strides(rank);
-
-    std::size_t stride = 1;
-
-    for (std::size_t i = rank; i-- > 0;)
-    {
-        input_strides[i] = stride;
-        stride *= static_cast<std::size_t>(input_shape[i]);
-    }
-
-    // Calculate strides for the target, aligned to input rank.
-    // Reduced dimensions receive stride zero.
-    std::vector<std::size_t> target_strides(rank, 0);
-
-    stride = 1;
-
-    for (std::size_t i = target_shape.size(); i-- > 0;)
-    {
-        std::size_t d = rank_difference + i;
-
-        if (target_shape[i] != 1)
-        {
-            target_strides[d] = stride;
-        }
-
-        stride *= static_cast<std::size_t>(target_shape[i]);
-    }
-
-    // accumulate input elements into the target.
-    for (std::size_t i = 0; i < input.size(); ++i)
+    for (std::size_t i = 0; i < metadata.output_size; ++i)
     {
         std::size_t remaining = i;
-        std::size_t target_offset = 0;
+        std::size_t base_offset = input.storage_offset();
 
-        for (std::size_t d = 0; d < rank; ++d)
+        // find the starting input position.
+        for (std::size_t d = rank; d-- > 0;)
         {
             std::size_t coordinate =
-                remaining / input_strides[d];
+                remaining % metadata.output_shape[d];
 
-            remaining %= input_strides[d];
+            remaining /= metadata.output_shape[d];
 
-            target_offset += coordinate * target_strides[d];
+            base_offset +=
+                coordinate * metadata.output_strides[d];
         }
 
-        result.data_at(target_offset) += input.data_at(i);
-    }
+        float sum = 0.0f;
 
+        // iterate through the reduced dimensions
+        for (std::size_t j = 0; j < metadata.reduction_size; ++j)
+        {
+            std::size_t remaining = j;
+            std::size_t offset = base_offset;
+
+            for (std::size_t d = rank; d-- > 0;)
+            {
+                std::size_t coordinate =
+                    remaining % metadata.reduction_shape[d];
+
+                remaining /= metadata.reduction_shape[d];
+
+                offset +=
+                    coordinate * metadata.reduction_strides[d];
+            }
+
+            sum += input.data()[offset];
+        }
+
+        result.data_at(i) = sum;
+    }
 
     return result;
 }

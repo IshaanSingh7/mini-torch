@@ -7,17 +7,13 @@ sgd::sgd(const std::vector<tensor *> &parameters, float lr)
 
 void sgd::step()
 {
-    for(tensor *parameter : parameters){
-        if(!parameter->requires_grad() || !parameter->has_grad()){
+    for (tensor *parameter : parameters)
+    {
+        if (!parameter->requires_grad() || !parameter->has_grad())
+        {
             continue;
         }
 
-        tensor gradient = parameter->grad();
-
-        for(std::size_t i = 0; i< parameter->size(); ++i){
-            parameter->data_at(i) -= learning_rate * gradient.data_at(i);
-        }
-        
+        parameter->axpy_(parameter->grad(), -learning_rate);
     }
 }
-

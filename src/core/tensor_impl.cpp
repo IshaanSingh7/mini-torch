@@ -2,26 +2,61 @@
 #include <functional>
 #include <utility>
 #include <stdexcept>
+#include <cstring>
 #include "mini_torch/core/tensor_impl.h"
+#include <iostream>
+#include <algorithm>
+#include "mini_torch/backend/metal/metal_ops.h"
+#include "mini_torch/backend/metal/metal_context.h"
 
 tensor_impl::tensor_impl(
     std::vector<int> dims,
     bool requires_grad,
-    device dev)
+    device dev,
+    init_mode initialization)
     : shape_(std::move(dims)),
       requires_grad_(requires_grad)
 {
-    storage_ = std::make_shared<tensor_storage>(total_elements(), dev);
-
     strides_.resize(shape_.size());
 
     std::size_t stride = 1;
 
     for (std::size_t i = shape_.size(); i-- > 0;)
     {
+        if (shape_[i] < 0)
+            throw std::invalid_argument("Invalid dimension");
+
         strides_[i] = stride;
         stride *= shape_[i];
     }
+
+    compute_metadata();
+
+    storage_ = std::make_shared<tensor_storage>(
+        size_, dev, initialization);
+
+    ++live_count;
+}
+
+tensor_impl::tensor_impl(
+    std::shared_ptr<tensor_storage> storage,
+    std::vector<int> dims,
+    std::vector<std::size_t> strides,
+    std::size_t storage_offset,
+    bool requires_grad)
+    : storage_(std::move(storage)),
+      shape_(std::move(dims)),
+      strides_(std::move(strides)),
+      storage_offset_(storage_offset),
+      requires_grad_(requires_grad)
+{
+    if (!storage_)
+        throw std::invalid_argument("Invalid storage!");
+
+    if (shape_.size() != strides_.size())
+        throw std::invalid_argument("Shape and stride rank mismatch!");
+
+    compute_metadata();
 
     ++live_count;
 }
@@ -36,6 +71,11 @@ const std::vector<int> &tensor_impl::shape() const
     return this->shape_;
 }
 
+const std::vector<std::size_t> &tensor_impl::strides() const
+{
+    return this->strides_;
+}
+
 float *tensor_impl::data()
 {
     return storage_->data();
@@ -46,28 +86,14 @@ const float *tensor_impl::data() const
     return std::as_const(*storage_).data();
 }
 
-const std::vector<int> &tensor_impl::strides() const
-{
-    return this->strides_;
-}
-
 std::size_t tensor_impl::total_elements() const
 {
-    if (shape_.empty())
-    {
-        return 0;
-    }
-
-    return std::accumulate(
-        shape_.begin(),
-        shape_.end(),
-        1ULL,
-        std::multiplies<std::size_t>());
+    return size_;
 }
 
 std::size_t tensor_impl::size() const
 {
-    return total_elements();
+    return size_;
 }
 
 bool tensor_impl::requires_grad() const
@@ -120,15 +146,24 @@ void tensor_impl::set_grad(std::shared_ptr<tensor_impl> grad)
 
 void tensor_impl::zero_grad()
 {
-    if (!has_grad())
+    if (!has_grad() || grad_->size() == 0)
+        return;
+
+    if (grad_->is_contiguous())
     {
+        std::fill_n(
+            grad_->data() + grad_->storage_offset_,
+            grad_->size(),
+            0.0f);
+
         return;
     }
 
     auto *destination = grad_->data();
+
     for (std::size_t i = 0; i < grad_->size(); ++i)
     {
-        destination[i] = 0.0f;
+        destination[grad_->offset_from_flat(i)] = 0.0f;
     }
 }
 
@@ -150,20 +185,61 @@ std::vector<int> tensor_impl::index_from_flat(
 
 void tensor_impl::accumulate_grad(const std::shared_ptr<tensor_impl> &grad)
 {
-    if (grad->get_device() != get_device()){
-        throw std::runtime_error("Gradient device mismatch!");
-    }
-        if (grad_ == nullptr)
+
+    if (!grad)
+        throw std::invalid_argument("Invalid Gradient!");
+    if (grad->get_device() != get_device())
+        throw std::runtime_error("Tensor and gradient tensor device mismatch!");
+    if (grad->shape() != shape())
+        throw std::invalid_argument("Tensor and gradient tensor shape mismatch!");
+
+    if (grad_ == nullptr)
+    {
+        grad_ = std::make_shared<tensor_impl>(shape(), false, get_device(), init_mode::uninitialized);
+
+        if (size() == 0)
+            return;
+        float *destination = grad_->data();
+        const float *source = grad->data();
+
+        if (grad->is_contiguous())
         {
-            grad_ = std::make_shared<tensor_impl>(shape(), false, get_device());
+            std::memcpy(
+                destination,
+                source + grad->storage_offset_,
+                size() * sizeof(float));
         }
+        else
+        {
+            for (std::size_t i = 0; i < size(); ++i)
+            {
+                destination[i] = source[grad->offset_from_flat(i)];
+            }
+        }
+        return;
+    }
+
+    if (get_device() == device::metal &&
+        grad_->is_contiguous() &&
+        grad->is_contiguous() &&
+        grad_->storage_ != grad->storage_)
+    {
+        metal_ops::axpy(metal_context::instance(),
+                        grad_->storage_->metal_buffer(),
+                        grad->storage_->metal_buffer(),
+                        size(),
+                        1.0f,
+                        grad_->storage_offset_,
+                        grad->storage_offset_);
+        return;
+    }
 
     auto *destination = grad_->data();
     const auto *source = grad->data();
 
     for (std::size_t i = 0; i < size(); ++i)
     {
-        destination[i] += source[i];
+        destination[grad_->offset_from_flat(i)] += source[grad->offset_from_flat(i)];
     }
 }
 
@@ -179,7 +255,7 @@ std::size_t tensor_impl::compute_offset(const std::vector<int> &index) const
         throw std::out_of_range("tensor index out of bounds");
     }
 
-    std::size_t offset = 0;
+    std::size_t offset = storage_offset_;
 
     for (std::size_t i = 0; i < index.size(); ++i)
     {
@@ -194,21 +270,46 @@ std::size_t tensor_impl::compute_offset(const std::vector<int> &index) const
     return offset;
 }
 
-std::vector<float> tensor_impl::get(const std::vector<int> &index)
+std::vector<float> tensor_impl::get(
+    const std::vector<int> &index)
 {
+    // validate the given coordinates.
+    compute_offset(index);
 
-    std::size_t offset = compute_offset(index);
-    const auto &source = data();
+    std::size_t flat_index = 0;
     std::size_t slice_size = 1;
+
+    for (std::size_t i = 0; i < index.size(); ++i)
+    {
+        flat_index *= shape_[i];
+        flat_index += index[i];
+    }
 
     for (std::size_t i = index.size(); i < shape_.size(); ++i)
     {
         slice_size *= shape_[i];
     }
 
-    return std::vector<float>(
-        source + offset,
-        source + offset + slice_size);
+    flat_index *= slice_size;
+
+    std::vector<float> result(slice_size);
+    const float *source = data();
+
+    if (is_contiguous())
+    {
+        std::size_t start = storage_offset_ + flat_index;
+
+        return std::vector<float>(
+            source + start,
+            source + start + slice_size);
+    }
+
+    for (std::size_t i = 0; i < slice_size; ++i)
+    {
+        result[i] = source[offset_from_flat(flat_index + i)];
+    }
+
+    return result;
 }
 
 void tensor_impl::set(const std::vector<int> &index, float value)
@@ -246,4 +347,64 @@ std::atomic<std::size_t> tensor_impl::live_count{0};
 device tensor_impl::get_device() const
 {
     return storage_->get_device();
+}
+
+std::size_t tensor_impl::offset_from_flat(std::size_t index) const
+{
+    if (index >= size_)
+        throw std::out_of_range("Flat index is out of bounds");
+
+    if (is_contiguous_)
+        return storage_offset_ + index;
+
+    std::size_t offset = storage_offset_;
+
+    for (std::size_t i = shape_.size(); i-- > 0;)
+    {
+        std::size_t coordinate = index % shape_[i];
+        index /= shape_[i];
+
+        offset += coordinate * strides_[i];
+    }
+
+    return offset;
+}
+
+bool tensor_impl::is_contiguous() const
+{
+    return is_contiguous_;
+}
+
+void tensor_impl::compute_metadata()
+{
+    size_ = shape_.empty() ? 0 : 1;
+
+    for (int dim : shape_)
+    {
+        if (dim < 0)
+            throw std::invalid_argument("Invalid dimension");
+
+        size_ *= static_cast<std::size_t>(dim);
+    }
+
+    is_contiguous_ = true;
+
+    if (size_ == 0)
+        return;
+
+    std::size_t expected_stride = 1;
+
+    for (std::size_t i = shape_.size(); i-- > 0;)
+    {
+        if (shape_[i] == 1)
+            continue;
+
+        if (strides_[i] != expected_stride)
+        {
+            is_contiguous_ = false;
+            return;
+        }
+
+        expected_stride *= shape_[i];
+    }
 }

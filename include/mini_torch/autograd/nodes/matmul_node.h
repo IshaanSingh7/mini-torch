@@ -1,4 +1,5 @@
 #include "mini_torch/autograd/node.h"
+#include "mini_torch/core/broadcasting.h"
 
 class matmul_node : public node
 {

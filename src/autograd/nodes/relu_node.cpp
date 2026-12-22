@@ -10,22 +10,12 @@ void relu_node::backward(const tensor &upstream_gradient)
 {
     if (x.requires_grad())
     {
-        tensor result(x.shape());
+        tensor gradient = upstream_gradient * x.relu_mask();
 
-        for (std::size_t i = 0; i < upstream_gradient.size(); ++i)
-        {
-            if (x.data_at(i) > 0)
-            {
-                result.data_at(i) = upstream_gradient.data_at(i);
-            }
-            else
-            {
-                result.data_at(i) = 0.0f;
-            }
-        }
-        x.accumulate_grad(result);
+        x.accumulate_grad(gradient);
     }
 }
-std::vector<tensor> relu_node::inputs() const{
+std::vector<tensor> relu_node::inputs() const
+{
     return {x};
 };

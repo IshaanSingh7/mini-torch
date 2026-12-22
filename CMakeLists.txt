@@ -11,6 +11,7 @@ add_library(mini_torch
     src/core/broadcasting.cpp
     src/core/tensor_impl.cpp
     src/core/tensor_storage.cpp
+    src/core/matmul.cpp
 
     src/autograd/node.cpp
     src/autograd/nodes/add_node.cpp
@@ -89,6 +90,35 @@ if(APPLE)
     target_link_libraries(test_metal_add PRIVATE
         mini_torch
     )
+
+    add_executable(test_gpu_broadcasting
+        tests/backend/metal/test_gpu_broadcasting.cpp
+    )
+    target_link_libraries(test_gpu_broadcasting PRIVATE
+        mini_torch
+    )
+
+    add_executable(test_gpu_reduction
+        tests/backend/metal/test_gpu_reduction.cpp
+    )
+    target_link_libraries(test_gpu_reduction PRIVATE
+        mini_torch
+    )
+
+    add_executable(test_gpu_autograd
+        tests/backend/metal/test_gpu_autograd.cpp
+    )
+    target_link_libraries(test_gpu_autograd PRIVATE
+        mini_torch
+    )
+
+
+    add_executable(test_gpu_matmul
+        tests/backend/metal/test_gpu_matmul.cpp
+    )
+    target_link_libraries(test_gpu_matmul PRIVATE
+        mini_torch
+    )
 endif()
 
 # Example program
@@ -139,6 +169,9 @@ add_executable(test_rev_top_autograd
     tests/autograd/test_rev_top_autograd.cpp
 )
 
+add_executable(test_tensor_views
+    tests/core/test_tensor_views.cpp
+)
 
 
 target_link_libraries(test_sgd
@@ -182,6 +215,11 @@ target_link_libraries(test_training_mnist
 )
 
 target_link_libraries(test_rev_top_autograd
+    PRIVATE
+    mini_torch
+)
+
+target_link_libraries(test_tensor_views
     PRIVATE
     mini_torch
 )
@@ -231,9 +269,70 @@ add_test(
     COMMAND test_rev_top_autograd
 )
 
+add_test(
+    NAME tensor_views_test
+    COMMAND test_tensor_views
+)
+
+
+add_executable(test_gpu_matmul_backward
+    tests/backend/metal/test_gpu_matmul_backward.cpp
+)
+
+target_link_libraries(test_gpu_matmul_backward
+    PRIVATE mini_torch
+)
+
+add_test(NAME gpu_matmul_backward_test
+    COMMAND test_gpu_matmul_backward
+)
+
+add_executable(test_gpu_relu
+    tests/backend/metal/test_gpu_relu.cpp
+)
+
+target_link_libraries(test_gpu_relu PRIVATE mini_torch)
+
+add_test(NAME gpu_relu_test COMMAND test_gpu_relu)
+
+
+add_executable(test_gpu_training_linear
+    tests/integration/test_gpu_training_linear.cpp
+)
+
+target_link_libraries(test_gpu_training_linear
+    PRIVATE mini_torch
+)
+
+add_test(NAME gpu_training_linear_test
+    COMMAND test_gpu_training_linear
+)
+
+
+
+add_executable(test_gpu_training_mnist
+    tests/integration/test_gpu_training_mnist.cpp
+)
+
+target_link_libraries(test_gpu_training_mnist
+    PRIVATE mini_torch
+)
+
+add_test(NAME gpu_training_mnist_test
+    COMMAND test_gpu_training_mnist
+)
+
 set_tests_properties(
     training_linear_test
     training_mnist_test
+    gpu_training_mnist_test
     PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
+
+get_property(all_tests DIRECTORY PROPERTY TESTS)
+
+set_tests_properties(${all_tests} PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )

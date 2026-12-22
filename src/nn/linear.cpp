@@ -3,9 +3,9 @@
 
 // layer output a matrix with shape (#samples n, number of outputs you want)
 
-linear::linear(std::size_t input_features, std::size_t output_features)
-    : weights(tensor({static_cast<int>(input_features), static_cast<int>(output_features)}, true)),
-      bias(tensor({static_cast<int>(output_features)}, true))
+linear::linear(std::size_t input_features, std::size_t output_features, device dev)
+    : weights(tensor({static_cast<int>(input_features), static_cast<int>(output_features)}, true, dev)),
+      bias(tensor({static_cast<int>(output_features)}, true, dev))
 {
     std::size_t fan_in = input_features;
     float stddev = std::sqrt(2.0/static_cast<float>(fan_in));

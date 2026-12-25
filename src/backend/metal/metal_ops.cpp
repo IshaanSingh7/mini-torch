@@ -83,7 +83,8 @@ void metal_ops::binary_op(
     context.load_kernel("src/backend/metal/kernels/elementwise.metal", "binary_elementwise");
 
     auto *pipeline = context.get_pipeline("binary_elementwise");
-    auto *command_buffer = context.queue()->commandBuffer();
+    // auto *command_buffer = context.queue()->commandBuffer(); synchronous submission
+    auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
     encoder->setComputePipelineState(pipeline);
 
@@ -100,13 +101,7 @@ void metal_ops::binary_op(
         MTL::Size::Make(n, 1, 1),
         MTL::Size::Make(group_size, 1, 1));
     encoder->endEncoding();
-    command_buffer->commit();
-    command_buffer->waitUntilCompleted();
-
-    if (command_buffer->status() == MTL::CommandBufferStatusError)
-    {
-        throw std::runtime_error("Metal binary operation failed");
-    }
+    context.finish_operation();
 }
 
 void metal_ops::reduce_sum(
@@ -150,7 +145,8 @@ void metal_ops::reduce_sum(
     context.load_kernel("src/backend/metal/kernels/reduction.metal", "reduce_sum");
 
     auto *pipeline = context.get_pipeline("reduce_sum");
-    auto *command_buffer = context.queue()->commandBuffer();
+    // auto *command_buffer = context.queue()->commandBuffer();
+    auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
 
     encoder->setComputePipelineState(pipeline);
@@ -171,13 +167,7 @@ void metal_ops::reduce_sum(
         MTL::Size::Make(group_size, 1, 1));
 
     encoder->endEncoding();
-    command_buffer->commit();
-    command_buffer->waitUntilCompleted();
-
-    if (command_buffer->status() == MTL::CommandBufferStatusError)
-    {
-        throw std::runtime_error("Metal reduction operation failed!");
-    }
+    context.finish_operation();
 }
 
 void metal_ops::matmul(
@@ -233,9 +223,9 @@ void metal_ops::matmul(
         throw std::invalid_argument("Batch metadata is too large!");
     }
 
-    context.load_kernel("src/backend/metal/kernels/matmul.metal", "matmul");
-    auto *pipeline = context.get_pipeline("matmul");
-    auto *command_buffer = context.queue()->commandBuffer();
+    context.load_kernel("src/backend/metal/kernels/matmul.metal", "matmul_tiled");
+    auto *pipeline = context.get_pipeline("matmul_tiled");
+    auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
 
     encoder->setComputePipelineState(pipeline);
@@ -249,31 +239,33 @@ void metal_ops::matmul(
 
     encoder->setBytes(&params, sizeof(params), 6);
 
-    MTL::Size grid_size = MTL::Size::Make(
-        metadata.n, metadata.m, metadata.batch_size);
+    // regular matrix multiplication (not tiled) implementation commented
+    // MTL::Size grid_size = MTL::Size::Make(
+    //     metadata.n, metadata.m, metadata.batch_size);
 
-    std::size_t group_x = std::min(
-        std::size_t{16}, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+    // std::size_t group_x = std::min(
+    //     std::size_t{16}, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
 
-    std::size_t group_y = std::min(
-        std::size_t{16},
-        static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup() / group_x));
+    // std::size_t group_y = std::min(
+    //     std::size_t{16},
+    //     static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup() / group_x));
 
-    MTL::Size group_size = MTL::Size::Make(
-        group_x, group_y, 1);
+    // MTL::Size group_size = MTL::Size::Make(
+    //     group_x, group_y, 1);
 
-    encoder->dispatchThreads(grid_size, group_size);
+    // encoder->dispatchThreads(grid_size, group_size);
+
+    constexpr std::size_t tile_size = 16;
+    MTL::Size group_size = MTL::Size::Make(tile_size, tile_size, 1);
+    MTL::Size num_groups = MTL::Size::Make(
+        (metadata.n + tile_size - 1) / tile_size,
+        (metadata.m + tile_size - 1) / tile_size,
+        metadata.batch_size);
+
+    encoder->dispatchThreadgroups(num_groups, group_size);
 
     encoder->endEncoding();
-    command_buffer->commit();
-    command_buffer->waitUntilCompleted();
-
-    auto *output = static_cast<float *>(result->contents());
-
-    if (command_buffer->status() == MTL::CommandBufferStatusError)
-    {
-        throw std::runtime_error("Metal reduction operation failed!");
-    }
+    context.finish_operation();
 }
 
 void metal_ops::unary_op(
@@ -324,7 +316,7 @@ void metal_ops::unary_op(
     context.load_kernel("src/backend/metal/kernels/elementwise.metal", "unary_elementwise");
     auto *pipeline = context.get_pipeline("unary_elementwise");
 
-    auto *command_buffer = context.queue()->commandBuffer();
+    auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
     encoder->setComputePipelineState(pipeline);
 
@@ -341,12 +333,7 @@ void metal_ops::unary_op(
         MTL::Size::Make(group_size, 1, 1));
 
     encoder->endEncoding();
-    command_buffer->commit();
-    command_buffer->waitUntilCompleted();
-    if (command_buffer->status() == MTL::CommandBufferStatusError)
-    {
-        throw std::runtime_error("Metal unary operation failed");
-    }
+    context.finish_operation();
 }
 
 void metal_ops::axpy(
@@ -370,7 +357,7 @@ void metal_ops::axpy(
     context.load_kernel("src/backend/metal/kernels/inplace.metal", "axpy");
 
     auto *pipeline = context.get_pipeline("axpy");
-    auto *command_buffer = context.queue()->commandBuffer();
+    auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
 
     encoder->setComputePipelineState(pipeline);
@@ -385,11 +372,126 @@ void metal_ops::axpy(
         MTL::Size::Make(group_size, 1, 1));
 
     encoder->endEncoding();
-    command_buffer->commit();
-    command_buffer->waitUntilCompleted();
+    context.finish_operation();
+}
 
-    if (command_buffer->status() == MTL::CommandBufferStatusError)
+void metal_ops::copy(
+    metal_context &context,
+    MTL::Buffer *destination,
+    MTL::Buffer *source,
+    std::size_t size,
+    std::size_t destination_offset,
+    std::size_t source_offset)
+{
+    if (size == 0)
+        return;
+
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->blitCommandEncoder();
+
+    encoder->copyFromBuffer(
+        source,
+        source_offset * sizeof(float),
+        destination,
+        destination_offset * sizeof(float),
+        size * sizeof(float));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::fill(
+    metal_context &context,
+    MTL::Buffer *destination,
+    std::size_t size,
+    float value,
+    std::size_t offset)
+{
+    if (size == 0)
+        return;
+
+    fill_params params{
+        checked_uint32(size),
+        checked_uint32(offset),
+        value};
+
+    context.load_kernel("src/backend/metal/kernels/inplace.metal", "fill");
+
+    auto *pipeline = context.get_pipeline("fill");
+
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(destination, 0, 0);
+    encoder->setBytes(&params, sizeof(params), 1);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+
+    context.finish_operation();
+}
+
+// indices.size() = batch size
+// row size is number of features
+// simply copying each element from one batch of the training set into the new batch tensor during the training loop
+void metal_ops::gather_rows(
+    metal_context &context,
+    MTL::Buffer *input,
+    MTL::Buffer *result,
+    const std::vector<std::size_t> &indices,
+    std::size_t row_size,
+    std::size_t input_offset)
+{
+    std::size_t size = indices.size() * row_size;
+
+    if (size == 0)
+        return;
+
+    if (indices.size() > 4096 / sizeof(std::uint32_t))
+        throw std::invalid_argument("Gather indices metadata too large!");
+
+    std::vector<std::uint32_t> gpu_indices(indices.size());
+
+    for (std::size_t i = 0; i < indices.size(); ++i)
     {
-        throw std::runtime_error("Metal AXPY kernel failed");
+        gpu_indices[i] = checked_uint32(indices[i]);
     }
+
+    gather_params params{
+        checked_uint32(size),
+        checked_uint32(row_size),
+        checked_uint32(input_offset)};
+
+    context.load_kernel("src/backend/metal/kernels/gather.metal", "gather_rows");
+
+    auto *pipeline = context.get_pipeline("gather_rows");
+    auto *command_buffer = context.get_command_buffer();
+
+    auto *encoder = command_buffer->computeCommandEncoder();
+    encoder->setComputePipelineState(pipeline);
+
+    encoder->setBuffer(input, 0, 0);
+    encoder->setBuffer(result, 0, 1);
+
+    encoder->setBytes(
+        gpu_indices.data(),
+        gpu_indices.size() * sizeof(std::uint32_t),
+        2);
+
+    encoder->setBytes(&params, sizeof(params), 3);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+    context.finish_operation();
 }

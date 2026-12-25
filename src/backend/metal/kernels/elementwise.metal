@@ -27,7 +27,7 @@ kernel void unary_elementwise(
     constant unary_params &params [[buffer(4)]],
     uint index [[thread_position_in_grid]])
 {
-    if (index > params.size)
+    if (index >= params.size)
         return;
 
     uint offset = params.offset;
@@ -58,6 +58,9 @@ kernel void unary_elementwise(
         break;
     case 1:
         result[index] = value > 0.0f ? 1.0f : 0.0f;
+        break;
+    case 2:
+        result[index] = value;
         break;
     }
 
@@ -112,34 +115,3 @@ kernel void binary_elementwise(
         break;
     }
 }
-// kernel void vector_add(device const float *a [[buffer(0)]],
-//                        device const float *b [[buffer(1)]],
-//                        device float *c [[buffer(2)]],
-//                        uint id [[thread_position_in_grid]])
-// {
-//     c[id] = a[id] + b[id];
-// }
-
-// kernel void vector_sub(device const float *a [[buffer(0)]],
-//                        device const float *b [[buffer(1)]],
-//                        device float *c [[buffer(2)]],
-//                        uint id [[thread_position_in_grid]])
-// {
-//     c[id] = a[id] - b[id];
-// }
-
-// kernel void vector_mul(device const float *a [[buffer(0)]],
-//                        device const float *b [[buffer(1)]],
-//                        device float *c [[buffer(2)]],
-//                        uint id [[thread_position_in_grid]])
-// {
-//     c[id] = a[id] * b[id];
-// }
-
-// kernel void vector_div(device const float *a [[buffer(0)]],
-//                        device const float *b [[buffer(1)]],
-//                        device float *c [[buffer(2)]],
-//                        uint id [[thread_position_in_grid]])
-// {
-//     c[id] = a[id] / b[id];
-// }

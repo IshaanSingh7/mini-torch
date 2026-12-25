@@ -211,7 +211,18 @@ void tensor::backward()
 
     if (size() > 0)
     {
-        std::fill_n(initial_grad.data(), size(), 1.0f);
+        if (get_device() == device::metal)
+        {
+            metal_ops::fill(
+                metal_context::instance(),
+                initial_grad.metal_buffer(),
+                size(),
+                1.0f);
+        }
+        else
+        {
+            std::fill_n(initial_grad.data(), size(), 1.0f);
+        }
     }
 
     accumulate_grad(initial_grad);
@@ -285,21 +296,12 @@ tensor tensor::operator/(const tensor &other) const
 
 tensor tensor::operator*(float scalar) const
 {
-    tensor scalar_tensor({1}, false, get_device());
-    scalar_tensor.data_at(0) = scalar;
-
-    return (*this) * scalar_tensor;
+    return (*this) * make_scalar(scalar, get_device());
 }
 
 tensor tensor::operator/(float scalar) const
 {
-    if (scalar == 0.0f)
-        throw std::invalid_argument("Division by zero");
-
-    tensor scalar_tensor({1}, false, get_device());
-    scalar_tensor.data_at(0) = scalar;
-
-    return (*this) / scalar_tensor;
+    return (*this) / make_scalar(scalar, get_device());
 }
 
 std::vector<int> tensor::index_from_flat(
@@ -476,6 +478,19 @@ tensor tensor::select_rows(
     if (result.size() == 0)
         return result;
 
+    if (get_device() == device::metal && is_contiguous() && indices.size() <= 1024)
+    {
+        metal_ops::gather_rows(
+            metal_context::instance(),
+            impl->storage_->metal_buffer(),
+            result.impl->storage_->metal_buffer(),
+            indices,
+            row_size,
+            storage_offset());
+
+        return result;
+    }
+
     if (is_contiguous())
     {
         const float *source = data() + storage_offset();
@@ -631,4 +646,22 @@ void tensor::axpy_(const tensor &other, float alpha)
     {
         data_at(i) += alpha * other.data_at(i);
     }
+}
+
+tensor tensor::make_scalar(float value, device dev)
+{
+    tensor result({1}, false, dev, init_mode::uninitialized);
+
+    if (dev == device::metal)
+    {
+        auto *ptr = static_cast<float *>(result.metal_buffer()->contents());
+        ptr[0] = value;
+    }
+
+    else
+    {
+        result.data_at(0) = value;
+    }
+
+    return result;
 }

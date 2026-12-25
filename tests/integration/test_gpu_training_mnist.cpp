@@ -162,14 +162,14 @@ int main()
                 loss.backward();
 
                 optimizer.step();
-                if (batch % 100 == 0)
-                {
-                    std::cout << "Epoch: " << epoch
-                              << " | Batch: " << batch
-                              << "/" << num_batches
-                              << " | Loss: " << loss.data_at(0)
-                              << std::endl;
-                }
+                // if (batch % 100 == 0)
+                // {
+                //     std::cout << "Epoch: " << epoch
+                //               << " | Batch: " << batch
+                //               << "/" << num_batches
+                //               << " | Loss: " << loss.data_at(0)
+                //               << std::endl;
+                // }
             }
         }
         auto epoch_end = std::chrono::steady_clock::now();

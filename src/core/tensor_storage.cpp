@@ -34,7 +34,8 @@ const float *tensor_storage::data() const
 {
     if (device_ == device::metal)
     {
-        return metal_buffer_ ? static_cast<const float *>(metal_buffer_->contents()) : nullptr;
+        metal_context::instance().synchronize();
+        return metal_buffer_ ? static_cast<float *>(metal_buffer_->contents()) : nullptr;
     }
     return cpu_data_.data();
 }
@@ -43,6 +44,7 @@ float *tensor_storage::data()
 {
     if (device_ == device::metal)
     {
+        metal_context::instance().synchronize();
         return metal_buffer_ ? static_cast<float *>(metal_buffer_->contents()) : nullptr;
     }
 

@@ -9,18 +9,14 @@ mean_node::mean_node(const tensor &x_input)
 
 void mean_node::backward(const tensor &upstream_gradient)
 {
-    if (x.requires_grad())
-    {
-        tensor result(x.shape());
+    if(!x.requires_grad())
+        return;
+    
+    tensor zeros(x.shape(), false, x.get_device());
 
-        float gradient = upstream_gradient.data_at(0) / x.size();
+    tensor gradient = zeros + (upstream_gradient / static_cast<float>(x.size()));
 
-        for (std::size_t i = 0; i < x.size(); ++i)
-        {
-            result.data_at(i) = gradient;
-        }
-        x.accumulate_grad(result);
-    }
+    x.accumulate_grad(gradient);
 }
 
 std::vector<tensor> mean_node::inputs() const{

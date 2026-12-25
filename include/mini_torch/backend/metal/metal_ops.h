@@ -53,12 +53,28 @@ namespace metal_ops
         std::uint32_t is_contiguous;
     };
 
-    struct axpy_params{
+    struct axpy_params
+    {
         std::uint32_t size;
         std::uint32_t destination_offset;
         std::uint32_t source_offset;
         float alpha;
     };
+
+    struct fill_params
+    {
+        std::uint32_t size;
+        std::uint32_t offset;
+        float value;
+    };
+
+    struct gather_params
+    {
+        std::uint32_t size;
+        std::uint32_t row_size;
+        std::uint32_t input_offset;
+    };
+
     void binary_op(
         metal_context &context,
         MTL::Buffer *a,
@@ -97,13 +113,34 @@ namespace metal_ops
         bool is_contiguous);
 
     void axpy(
-        metal_context& context,
-        MTL::Buffer* destination,
-        MTL::Buffer* source,
+        metal_context &context,
+        MTL::Buffer *destination,
+        MTL::Buffer *source,
         std::size_t size,
         float alpha,
         std::size_t destination_offset = 0,
-        std::size_t source_offset = 0
-    );
-}
+        std::size_t source_offset = 0);
 
+    void copy(
+        metal_context &context,
+        MTL::Buffer *destination,
+        MTL::Buffer *source,
+        std::size_t size,
+        std::size_t destination_offset = 0,
+        std::size_t source_offset = 0);
+
+    void fill(
+        metal_context &context,
+        MTL::Buffer *destination,
+        std::size_t size,
+        float value,
+        std::size_t offset = 0);
+
+    void gather_rows(
+        metal_context &context,
+        MTL::Buffer *input,
+        MTL::Buffer *result,
+        const std::vector<std::size_t> &indices,
+        std::size_t row_size,
+        std::size_t input_offset = 0);
+}

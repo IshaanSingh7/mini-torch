@@ -8,6 +8,7 @@
 #include <algorithm>
 #include "mini_torch/backend/metal/metal_ops.h"
 #include "mini_torch/backend/metal/metal_context.h"
+#include "mini_torch/core/unary_operation.h"
 
 tensor_impl::tensor_impl(
     std::vector<int> dims,
@@ -149,6 +150,18 @@ void tensor_impl::zero_grad()
     if (!has_grad() || grad_->size() == 0)
         return;
 
+    if (get_device() == device::metal && grad_->is_contiguous())
+    {
+        metal_ops::fill(
+            metal_context::instance(),
+            grad_->storage_->metal_buffer(),
+            grad_->size(),
+            0.0f,
+            grad_->storage_offset_);
+
+        return;
+    }
+
     if (grad_->is_contiguous())
     {
         std::fill_n(
@@ -199,6 +212,34 @@ void tensor_impl::accumulate_grad(const std::shared_ptr<tensor_impl> &grad)
 
         if (size() == 0)
             return;
+        if (get_device() == device::metal && grad->is_contiguous())
+        {
+            metal_ops::copy(
+                metal_context::instance(),
+                grad_->storage_->metal_buffer(),
+                grad->storage_->metal_buffer(),
+                size(),
+                grad_->storage_offset_,
+                grad->storage_offset_);
+            return;
+        }
+
+        if (get_device() == device::metal)
+        {
+            metal_ops::unary_op(
+                metal_context::instance(),
+                grad->storage_->metal_buffer(),
+                grad_->storage_->metal_buffer(),
+                grad->shape(),
+                grad->strides(),
+                grad->size(),
+                grad->storage_offset_,
+                unary_operation::copy,
+                false);
+
+            return;
+        }
+
         float *destination = grad_->data();
         const float *source = grad->data();
 

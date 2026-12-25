@@ -87,6 +87,7 @@ private:
 
     template <typename CPUOp>
     tensor unary_op(CPUOp cpu_op, unary_operation operation) const;
+    static tensor make_scalar(float value, device dev);
 };
 
 tensor one_hot(const tensor &labels, int num_classes);

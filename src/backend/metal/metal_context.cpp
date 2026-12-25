@@ -141,18 +141,73 @@ void metal_context::finish_operation()
     }
 }
 
-
-void metal_context::submit(){
-    if(!pending_buffer_)
+void metal_context::submit()
+{
+    if (!pending_buffer_)
         return;
-    
+
     reap_completed();
 
-    while(in_flight_.size() > max_in_flight_){
+    while (in_flight_.size() >= max_in_flight_)
+    {
         wait_for_oldest();
     }
 
-    auto* buffer = pending_buffer_;
+    auto *buffer = pending_buffer_;
 
-    
+    in_flight_.push_back(buffer);
+
+    pending_buffer_ = nullptr;
+    pending_operations_ = 0;
+
+    buffer->commit();
+}
+
+void metal_context::wait_for_oldest()
+{
+    if (in_flight_.empty())
+        return;
+
+    auto *buffer = in_flight_.front();
+    buffer->waitUntilCompleted();
+
+    bool failed = buffer->status() == MTL::CommandBufferStatusError;
+
+    in_flight_.pop_front();
+    buffer->release();
+
+    if (failed)
+    {
+        throw std::runtime_error("Metal command buffer execution failed");
+    }
+}
+
+void metal_context::reap_completed()
+{
+    while (!in_flight_.empty())
+    {
+        auto *buffer = in_flight_.front();
+        auto status = buffer->status();
+
+        if (status != MTL::CommandBufferStatusCompleted && status != MTL::CommandBufferStatusError)
+            break;
+
+        bool failed = status == MTL::CommandBufferStatusError;
+
+        in_flight_.pop_front();
+        buffer->release();
+
+        if (failed)
+            throw std::runtime_error("Metal Command Buffer Execution Failed");
+    }
+}
+
+void metal_context::synchronize()
+{
+    submit();
+
+    while (!in_flight_.empty())
+    {
+        wait_for_oldest();
+    }
 }

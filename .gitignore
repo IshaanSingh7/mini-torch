@@ -10,3 +10,8 @@ profiles/
 
 # macOS
 .DS_Store
+# TinyStories artifacts
+.venv/
+__pycache__/
+*.weights
+generated_ids.txt

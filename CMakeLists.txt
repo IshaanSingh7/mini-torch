@@ -12,6 +12,7 @@ add_library(mini_torch
     src/core/tensor_impl.cpp
     src/core/tensor_storage.cpp
     src/core/matmul.cpp
+    src/core/transformer_ops.cpp
 
     src/autograd/node.cpp
     src/autograd/nodes/add_node.cpp
@@ -30,9 +31,11 @@ add_library(mini_torch
     src/nn/relu.cpp
     src/nn/module.cpp
     src/nn/loss.cpp
+    src/nn/transformer.cpp
 
     src/optim/optimizer.cpp
     src/optim/sgd.cpp
+    src/optim/adamw.cpp
 )
 
 target_include_directories(mini_torch
@@ -57,6 +60,7 @@ if(APPLE)
     target_sources(mini_torch PRIVATE
         src/backend/metal/metal_context.cpp
         src/backend/metal/metal_ops.cpp
+        src/backend/metal/transformer_ops.cpp
         src/backend/metal/metal_buffer_pool.cpp
     )
 
@@ -352,3 +356,15 @@ get_property(all_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${all_tests} PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
+
+
+add_executable(test_transformer tests/nn/test_transformer.cpp)
+target_link_libraries(test_transformer PRIVATE mini_torch)
+add_test(NAME transformer_cpu_test COMMAND test_transformer --cpu)
+set_tests_properties(transformer_cpu_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+if(APPLE)
+    add_test(NAME transformer_metal_test COMMAND test_transformer --metal)
+    set_tests_properties(transformer_metal_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endif()
+add_executable(train_tinystories examples/train_tinystories.cpp)
+target_link_libraries(train_tinystories PRIVATE mini_torch)

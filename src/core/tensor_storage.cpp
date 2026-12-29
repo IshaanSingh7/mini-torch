@@ -1,6 +1,7 @@
 #include "mini_torch/core/tensor_storage.h"
 #include "mini_torch/backend/metal/metal_context.h"
 #include <algorithm>
+#include <stdexcept>
 
 tensor_storage::tensor_storage(std::size_t size, device dev, init_mode initialization)
     : device_(dev), size_(size)

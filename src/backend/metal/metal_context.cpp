@@ -16,13 +16,9 @@ metal_context::metal_context()
     : buffer_pool_(*this)
 {
     device_ = MTL::CreateSystemDefaultDevice();
-    std::cout << "[METAL] Device: "
-              << device_->name()->utf8String()
-              << '\n';
     if (!device_)
-    {
         throw std::runtime_error("No Metal device found!");
-    }
+    std::cout << "[METAL] Device: " << device_->name()->utf8String() << '\n';
 
     queue_ = device_->newCommandQueue();
     if (!queue_)

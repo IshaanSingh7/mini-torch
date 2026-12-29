@@ -1,3 +1,4 @@
+#pragma once
 #include "mini_torch/core/tensor.h"
 
 class optimizer

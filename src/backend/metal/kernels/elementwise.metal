@@ -62,6 +62,18 @@ kernel void unary_elementwise(
     case 2:
         result[index] = value;
         break;
+    case 3: result[index] = exp(value); break;
+    case 4: result[index] = log(value); break;
+    case 5:
+    case 6: {
+        float u = 0.7978845608f * (value + 0.044715f * value * value * value);
+        float t = tanh(u);
+        result[index] = params.operation == 5
+            ? 0.5f * value * (1.0f + t)
+            : 0.5f * (1.0f + t) + 0.5f * value * (1.0f - t*t)
+                * 0.7978845608f * (1.0f + 0.134145f * value*value);
+        break;
+    }
     }
 
     // result[index] = static_cast<float>(offset);

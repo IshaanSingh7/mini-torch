@@ -18,3 +18,7 @@ tensor mse_loss(const tensor &predictions, const tensor &targets)
 
     return result;
 }
+tensor cross_entropy(const tensor& logits, const tensor& targets)
+{
+    return logits.cross_entropy(targets);
+}

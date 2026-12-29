@@ -2,6 +2,7 @@
 #include "mini_torch/core/tensor.h"
 #include "mini_torch/core/broadcasting.h"
 #include <stdexcept>
+#include <algorithm>
 
 matmul_metadata make_matmul_metadata(
     const tensor &a,
@@ -66,6 +67,7 @@ void cpu_matmul(const tensor &a, const tensor &b, tensor &result, const matmul_m
     const float *a_source = a.data();
     const float *b_source = b.data();
     float *destination = result.data();
+    if (result.size()) std::fill_n(destination, result.size(), 0.0f);
 
     const std::size_t m = metadata.m;
     const std::size_t n = metadata.n;

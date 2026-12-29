@@ -63,7 +63,7 @@ kernel void reduce_sum_parallel(
     constant uint *reduction_shape [[buffer(4)]],
     constant uint *reduction_strides [[buffer(5)]],
     constant reduction_params &params [[buffer(6)]],
-    uint index [[thread_position_in_grid]],
+    uint index [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]])
 {
     if (index >= params.output_size)

@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstddef>
 #include <memory>
+#include <functional>
 #include <unordered_set>
 #include "mini_torch/core/device.h"
 #include "mini_torch/core/binary_operation.h"
@@ -46,6 +47,21 @@ public:
     tensor relu() const;
     tensor relu_mask() const;
     tensor transpose() const;
+    tensor reshape(const std::vector<int>& dimensions) const;
+    tensor permute(const std::vector<int>& axes) const;
+    tensor contiguous() const;
+    tensor detach() const;
+    tensor exp() const;
+    tensor log() const;
+    tensor gelu() const;
+    tensor softmax() const;       // last axis
+    tensor log_softmax() const;   // last axis
+    tensor causal_softmax(int window = 0) const; // [..., T, T], optional local window
+    tensor normalized(float epsilon = 1e-5f) const; // last-axis layer normalization
+    tensor embedding(const tensor& ids) const; // weight [vocab, width], float integer IDs
+    tensor cross_entropy(const tensor& targets) const; // mean, last axis is classes
+    tensor sum(int axis, bool keepdim = false) const;
+    tensor mean(int axis, bool keepdim = false) const;
 
     tensor grad() const;
     bool has_grad() const;
@@ -87,6 +103,7 @@ private:
 
     template <typename CPUOp>
     tensor unary_op(CPUOp cpu_op, unary_operation operation) const;
+    void attach_gradient(std::vector<tensor> inputs, std::function<void(const tensor&)> backward);
     static tensor make_scalar(float value, device dev);
 };
 

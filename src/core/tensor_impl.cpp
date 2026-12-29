@@ -275,6 +275,18 @@ void tensor_impl::accumulate_grad(const std::shared_ptr<tensor_impl> &grad)
         return;
     }
 
+    if (get_device() == device::metal && grad_->is_contiguous() && !grad->is_contiguous())
+    {
+        // Materialize the incoming view on the GPU before accumulation.
+        auto copy = std::make_shared<tensor_impl>(shape(), false, get_device(), init_mode::uninitialized);
+        metal_ops::unary_op(metal_context::instance(), grad->storage_->metal_buffer(),
+            copy->storage_->metal_buffer(), grad->shape(), grad->strides(), grad->size(),
+            grad->storage_offset_, unary_operation::copy, false);
+        metal_ops::axpy(metal_context::instance(), grad_->storage_->metal_buffer(),
+            copy->storage_->metal_buffer(), size(), 1.0f, grad_->storage_offset_, 0);
+        return;
+    }
+
     auto *destination = grad_->data();
     const auto *source = grad->data();
 

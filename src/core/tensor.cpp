@@ -1,4 +1,6 @@
 #include <utility>
+#include <cstring>
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <unordered_set>
@@ -101,7 +103,7 @@ tensor broadcast_binary_op(
         }
 
         result.data_at(i) =
-            op(x.data_at(x_offset), y.data_at(y_offset));
+            op(x.data()[x.storage_offset() + x_offset], y.data()[y.storage_offset() + y_offset]);
     }
 
     return result;
@@ -314,7 +316,9 @@ tensor tensor::sum() const
 {
     if (size() == 0)
         throw std::runtime_error("Cannot calculate mean of empty tensor");
-    tensor result = sum_to_shape(*this, {1});
+    tensor result = shape() == std::vector<int>{1}
+        ? unary_op([](float x) { return x; }, unary_operation::copy)
+        : sum_to_shape(*this, {1});
 
     if (grad_enabled && requires_grad())
     {
@@ -414,24 +418,11 @@ tensor tensor::transpose() const
             "Tensor must have at least 2 dimensions!");
     }
 
-    auto result_shape = shape();
-    auto result_strides = strides();
-
-    std::size_t rank = result_shape.size();
-
-    std::swap(result_shape[rank - 1], result_shape[rank - 2]);
-    std::swap(result_strides[rank - 1], result_strides[rank - 2]);
-
-    tensor result;
-
-    result.impl = std::make_shared<tensor_impl>(
-        impl->storage_,
-        result_shape,
-        result_strides,
-        impl->storage_offset_,
-        false);
-
-    return result;
+    std::vector<int> order(shape().size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+        order[i] = static_cast<int>(i);
+    std::swap(order[order.size()-1], order[order.size()-2]);
+    return permute(order);
 }
 
 tensor one_hot(const tensor &labels, int num_classes)
@@ -441,7 +432,7 @@ tensor one_hot(const tensor &labels, int num_classes)
     for (std::size_t row = 0; row < labels.size(); ++row)
     {
         int label = static_cast<int>(labels.data_at(row));
-        if (label < 0 || label > num_classes)
+        if (label < 0 || label >= num_classes)
         {
             throw std::range_error("Label is <0 or >num_classes");
         }

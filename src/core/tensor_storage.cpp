@@ -1,6 +1,7 @@
 #include "mini_torch/core/tensor_storage.h"
 #include "mini_torch/backend/metal/metal_context.h"
 #include <algorithm>
+
 tensor_storage::tensor_storage(std::size_t size, device dev, init_mode initialization)
     : device_(dev), size_(size)
 {
@@ -11,7 +12,7 @@ tensor_storage::tensor_storage(std::size_t size, device dev, init_mode initializ
     {
         // create buffers on shared context instance
         auto &context = metal_context::instance();
-        metal_buffer_ = context.device()->newBuffer(size_ * sizeof(float), MTL::ResourceStorageModeShared);
+        metal_buffer_ = context.buffer_pool().acquire(size_ * sizeof(float));
 
         if (!metal_buffer_)
         {
@@ -70,6 +71,6 @@ tensor_storage::~tensor_storage()
 {
     if (metal_buffer_)
     {
-        metal_buffer_->release();
+        metal_context::instance().buffer_pool().retire(metal_buffer_);
     }
 }

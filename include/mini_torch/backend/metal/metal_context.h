@@ -5,6 +5,8 @@
 #include <string>
 #include <deque>
 #include <cstddef>
+#include <cstdint>
+#include "mini_torch/backend/metal/metal_buffer_pool.h"
 
 class metal_context
 {
@@ -16,10 +18,14 @@ private:
     std::deque<MTL::CommandBuffer *> in_flight_;
 
     std::size_t pending_operations_ = 0;
-    static constexpr std::size_t max_pending_operations_ = 0;
+    static constexpr std::size_t max_pending_operations_ = 32;
     static constexpr std::size_t max_in_flight_ = 4;
     void wait_for_oldest();
     void reap_completed();
+
+    std::uint64_t submitted_serial_ = 0;
+    std::uint64_t completed_serial_ = 0;
+    metal_buffer_pool buffer_pool_;
 
 public:
     metal_context();
@@ -41,4 +47,8 @@ public:
     void finish_operation();
     void submit();
     void synchronize();
+
+    std::uint64_t retirement_serial() const;
+    std::uint64_t completed_serial();
+    metal_buffer_pool &buffer_pool();
 };

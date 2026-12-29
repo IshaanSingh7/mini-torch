@@ -1,0 +1,2020 @@
+===== include/mini_torch/autograd/node.h =====
+
+#pragma once
+
+#include "mini_torch/core/tensor.h"
+
+class node
+{
+public:
+    virtual ~node() = default;
+    virtual std::vector<tensor> inputs() const = 0;
+    virtual void backward(const tensor &upstream_gradient) = 0;
+};
+===== include/mini_torch/autograd/grad_mode.h =====
+#pragma once
+
+inline thread_local bool grad_enabled = true;
+
+class no_grad_guard
+{
+private:
+    bool previous_state;
+
+public:
+    no_grad_guard()
+    : previous_state(grad_enabled){
+        grad_enabled = false;
+    }
+
+    ~no_grad_guard(){
+        grad_enabled = previous_state;
+    }
+
+    no_grad_guard(const no_grad_guard &) = delete;
+    no_grad_guard &operator=(const no_grad_guard &) = delete;
+};===== include/mini_torch/autograd/nodes/relu_node.h =====
+#include "mini_torch/autograd/node.h"
+
+class relu_node : public node
+{
+public:
+    relu_node(const tensor &x_input);
+
+    void backward(const tensor &upstream_gradient) override;
+    std::vector<tensor> inputs() const override;
+private:
+    tensor x;
+};===== include/mini_torch/core/tensor_impl.h =====
+#pragma once
+
+#include <vector>
+#include <cstddef>
+#include <memory>
+#include <atomic>
+#include "mini_torch/core/tensor_storage.h"
+#include "mini_torch/core/device.h"
+#include "mini_torch/core/tensor_impl.h"
+class node;
+class tensor;
+class tensor_impl
+{
+    friend class tensor;
+
+public:
+    explicit tensor_impl(
+        std::vector<int> dims,
+        bool requires_grad = false,
+        device dev = device::cpu,
+        init_mode initializations = init_mode::zeros);
+
+    tensor_impl(std::shared_ptr<tensor_storage> storage,
+                std::vector<int> dims,
+                std::vector<std::size_t> strides,
+                std::size_t storage_offset,
+                bool requires_grad = false);
+
+    static std::atomic<std::size_t> live_count;
+    ~tensor_impl();
+
+    std::size_t total_elements() const;
+    std::size_t size() const;
+    bool requires_grad() const;
+    std::vector<float> get(const std::vector<int> &index);
+    void set(const std::vector<int> &index, float value);
+    float &at(const std::vector<int> &index);
+    const float &at(const std::vector<int> &index) const;
+
+    const std::vector<int> &shape() const;
+    const std::vector<std::size_t> &strides() const;
+    float *data();
+    const float *data() const;
+
+    std::shared_ptr<tensor_impl> grad() const;
+    bool has_grad() const;
+    bool has_grad_fn() const;
+
+    std::shared_ptr<node> grad_fn() const;
+    void set_grad_fn(std::shared_ptr<node> node);
+    void set_grad(std::shared_ptr<tensor_impl> grad);
+    void accumulate_grad(const std::shared_ptr<tensor_impl> &grad);
+    void zero_grad();
+    void set_requires_grad(const bool condition);
+    std::vector<int> index_from_flat(std::size_t flat_index) const;
+
+    device get_device() const;
+
+private:
+    std::shared_ptr<tensor_storage> storage_;
+
+    std::vector<int> shape_;
+    std::vector<std::size_t> strides_;
+    bool requires_grad_;
+
+    std::size_t size_ = 0;
+    bool is_contiguous_ = true;
+    void compute_metadata();
+
+    std::size_t compute_offset(const std::vector<int> &index) const;
+
+    std::shared_ptr<tensor_impl> grad_;
+    std::shared_ptr<node> grad_fn_;
+    void add_grad();
+
+    std::size_t storage_offset_ = 0;
+
+    std::size_t offset_from_flat(std::size_t index) const;
+    bool is_contiguous() const;
+};===== include/mini_torch/core/unary_operation.h =====
+#pragma once
+
+#include <cstdint>
+
+enum class unary_operation : std::uint32_t
+{
+    relu = 0,
+    relu_mask = 1,
+    copy = 2
+};
+
+
+===== include/mini_torch/backend/metal/metal_buffer_pool.h =====
+#pragma once
+
+#include <Metal/Metal.hpp>
+#include <unordered_map>
+#include <deque>
+#include <vector>
+#include <cstddef>
+#include <cstdint>
+
+class metal_context;
+
+class metal_buffer_pool
+{
+private:
+    struct retired_buffer
+    {
+        MTL::Buffer *buffer;
+        std::uint64_t serial;
+    };
+
+    metal_context &context_;
+
+    std::unordered_map<std::size_t, std::vector<MTL::Buffer *>> available_buffers_;
+    std::deque<retired_buffer> retired_buffers_;
+
+    std::size_t cached_bytes_ = 0;
+    static constexpr std::size_t max_cached_bytes_ = 64 * 1024 * 1024;
+
+    void reclaim_completed();
+
+    bool enabled_ = true;
+    std::size_t allocation_count_ = 0;
+    std::size_t reuse_count_ = 0;
+
+public:
+    explicit metal_buffer_pool(metal_context &context);
+    ~metal_buffer_pool();
+
+    MTL::Buffer *acquire(std::size_t bytes);
+
+    void retire(MTL::Buffer *buffer) noexcept;
+
+    metal_buffer_pool(const metal_buffer_pool &) = delete;
+    metal_buffer_pool &operator=(const metal_buffer_pool &) = delete;
+
+    void clear() noexcept;
+
+    void set_enabled(bool enabled);
+    std::size_t allocation_count() const;
+    std::size_t reuse_count() const;
+};===== include/mini_torch/backend/metal/metal_context.h =====
+
+#pragma once
+#include <Metal/Metal.hpp>
+#include <unordered_map>
+#include <string>
+#include <deque>
+#include <cstddef>
+#include <cstdint>
+#include "mini_torch/backend/metal/metal_buffer_pool.h"
+
+class metal_context
+{
+private:
+    MTL::Device *device_ = nullptr;
+    MTL::CommandQueue *queue_ = nullptr;
+    std::unordered_map<std::string, MTL::ComputePipelineState *> pipelines_;
+    MTL::CommandBuffer *pending_buffer_ = nullptr;
+    std::deque<MTL::CommandBuffer *> in_flight_;
+
+    std::size_t pending_operations_ = 0;
+    static constexpr std::size_t max_pending_operations_ = 32;
+    static constexpr std::size_t max_in_flight_ = 4;
+    void wait_for_oldest();
+    void reap_completed();
+
+    std::uint64_t submitted_serial_ = 0;
+    std::uint64_t completed_serial_ = 0;
+    metal_buffer_pool buffer_pool_;
+
+public:
+    metal_context();
+    ~metal_context();
+
+    MTL::Device *device() const;
+    MTL::CommandQueue *queue() const;
+
+    metal_context(const metal_context &) = delete;
+    metal_context &operator=(const metal_context &) = delete;
+
+    void load_kernel(const std::string &path, const std::string &name);
+    MTL::ComputePipelineState *get_pipeline(const std::string &name) const;
+
+    static metal_context &instance();
+
+
+    MTL::CommandBuffer* get_command_buffer();
+    void finish_operation();
+    void submit();
+    void synchronize();
+
+    std::uint64_t retirement_serial() const;
+    std::uint64_t completed_serial();
+    metal_buffer_pool &buffer_pool();
+};===== include/mini_torch/backend/metal/metal_ops.h =====
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include "mini_torch/backend/metal/metal_context.h"
+#include "mini_torch/core/broadcasting.h"
+#include "mini_torch/core/binary_operation.h"
+#include "mini_torch/core/matmul.h"
+#include "mini_torch/core/unary_operation.h"
+
+namespace metal_ops
+{
+    struct binary_params
+    {
+        std::uint32_t rank;
+        std::uint32_t size;
+        std::uint32_t a_offset;
+        std::uint32_t b_offset;
+        std::uint32_t operation;
+    };
+
+    struct reduction_params
+    {
+        std::uint32_t rank;
+        std::uint32_t output_size;
+        std::uint32_t reduction_size;
+        std::uint32_t input_offset;
+    };
+
+    struct matmul_params
+    {
+        std::uint32_t m;
+        std::uint32_t n;
+        std::uint32_t k;
+
+        std::uint32_t batch_rank;
+        std::uint32_t batch_size;
+
+        std::uint32_t a_row_stride;
+        std::uint32_t a_col_stride;
+        std::uint32_t b_row_stride;
+        std::uint32_t b_col_stride;
+
+        std::uint32_t a_offset;
+        std::uint32_t b_offset;
+    };
+
+    struct unary_params
+    {
+        std::uint32_t rank;
+        std::uint32_t size;
+        std::uint32_t input_offset;
+        std::uint32_t operation;
+        std::uint32_t is_contiguous;
+    };
+
+    struct axpy_params
+    {
+        std::uint32_t size;
+        std::uint32_t destination_offset;
+        std::uint32_t source_offset;
+        float alpha;
+    };
+
+    struct fill_params
+    {
+        std::uint32_t size;
+        std::uint32_t offset;
+        float value;
+    };
+
+    struct gather_params
+    {
+        std::uint32_t size;
+        std::uint32_t row_size;
+        std::uint32_t input_offset;
+    };
+
+    void binary_op(
+        metal_context &context,
+        MTL::Buffer *a,
+        MTL::Buffer *b,
+        MTL::Buffer *result,
+        const broadcast_metadata &metadata,
+        binary_operation operation,
+        std::size_t a_offset = 0,
+        std::size_t b_offset = 0);
+
+    void reduce_sum(
+        metal_context &context,
+        MTL::Buffer *input,
+        MTL::Buffer *output,
+        const reduction_metadata &metadata,
+        std::size_t input_offset = 0);
+
+    void matmul(
+        metal_context &context,
+        MTL::Buffer *a,
+        MTL::Buffer *b,
+        MTL::Buffer *result,
+        const matmul_metadata &metadata,
+        std::size_t a_offset = 0,
+        std::size_t b_offset = 0);
+
+    void unary_op(
+        metal_context &context,
+        MTL::Buffer *input,
+        MTL::Buffer *result,
+        const std::vector<int> &shape,
+        const std::vector<std::size_t> &strides,
+        std::size_t size,
+        std::size_t input_offset,
+        unary_operation operation,
+        bool is_contiguous);
+
+    void axpy(
+        metal_context &context,
+        MTL::Buffer *destination,
+        MTL::Buffer *source,
+        std::size_t size,
+        float alpha,
+        std::size_t destination_offset = 0,
+        std::size_t source_offset = 0);
+
+    void copy(
+        metal_context &context,
+        MTL::Buffer *destination,
+        MTL::Buffer *source,
+        std::size_t size,
+        std::size_t destination_offset = 0,
+        std::size_t source_offset = 0);
+
+    void fill(
+        metal_context &context,
+        MTL::Buffer *destination,
+        std::size_t size,
+        float value,
+        std::size_t offset = 0);
+
+    void gather_rows(
+        metal_context &context,
+        MTL::Buffer *input,
+        MTL::Buffer *result,
+        const std::vector<std::size_t> &indices,
+        std::size_t row_size,
+        std::size_t input_offset = 0);
+}
+===== src/autograd/nodes/relu_node.cpp =====
+#include "mini_torch/autograd/nodes/relu_node.h"
+
+relu_node::relu_node(const tensor &x_input)
+    : x(x_input)
+
+{
+}
+
+void relu_node::backward(const tensor &upstream_gradient)
+{
+    if (x.requires_grad())
+    {
+        tensor gradient = upstream_gradient * x.relu_mask();
+
+        x.accumulate_grad(gradient);
+    }
+}
+std::vector<tensor> relu_node::inputs() const
+{
+    return {x};
+};===== src/core/tensor.cpp =====
+#include <utility>
+#include <iostream>
+#include <stdexcept>
+#include <unordered_set>
+#include "mini_torch/core/tensor.h"
+#include "mini_torch/core/tensor_impl.h"
+#include "mini_torch/backend/metal/metal_context.h"
+#include "mini_torch/backend/metal/metal_ops.h"
+#include "mini_torch/core/broadcasting.h"
+#include "mini_torch/autograd/grad_mode.h"
+#include "mini_torch/autograd/nodes/add_node.h"
+#include "mini_torch/autograd/nodes/mul_node.h"
+#include "mini_torch/autograd/nodes/div_node.h"
+#include "mini_torch/autograd/nodes/sub_node.h"
+#include "mini_torch/autograd/nodes/relu_node.h"
+#include "mini_torch/autograd/nodes/matmul_node.h"
+#include "mini_torch/autograd/nodes/sum_node.h"
+#include "mini_torch/autograd/nodes/mean_node.h"
+#include "mini_torch/autograd/nodes/scalar_mul_node.h"
+#include "mini_torch/autograd/nodes/scalar_div_node.h"
+
+tensor::tensor()
+    : impl(nullptr)
+{
+}
+
+tensor::tensor(
+    std::vector<int> dims,
+    bool requires_grad,
+    device dev, init_mode initialization)
+    : impl(std::make_shared<tensor_impl>(
+          std::move(dims),
+          requires_grad, dev, initialization))
+{
+}
+
+// for grad
+tensor::tensor(std::shared_ptr<tensor_impl> impl)
+    : impl(std::move(impl))
+{
+}
+
+template <typename BinaryOp>
+tensor broadcast_binary_op(
+    const tensor &x,
+    const tensor &y,
+    BinaryOp op)
+{
+    const std::vector<int> &x_shape = x.shape();
+    const std::vector<int> &y_shape = y.shape();
+
+    std::vector<int> result_shape =
+        broadcast_shape(x_shape, y_shape);
+
+    tensor result(result_shape, false, x.get_device(), init_mode::uninitialized);
+
+    if (x_shape == y_shape)
+    {
+        for (std::size_t i = 0; i < result.size(); ++i)
+        {
+            result.data_at(i) =
+                op(x.data_at(i), y.data_at(i));
+        }
+
+        return result;
+    }
+
+    std::size_t rank = result_shape.size();
+
+    auto metadata = make_broadcast_metadata(x, y);
+
+    std::vector<std::size_t> x_strides = metadata.x_strides;
+
+    std::vector<std::size_t> y_strides = metadata.y_strides;
+
+    std::vector<std::size_t> result_strides(metadata.shape.size());
+
+    std::size_t stride = 1;
+
+    for (std::size_t d = rank; d-- > 0;)
+    {
+        result_strides[d] = stride;
+        stride *= static_cast<std::size_t>(result_shape[d]);
+    }
+
+    for (std::size_t i = 0; i < result.size(); ++i)
+    {
+        std::size_t remaining = i;
+        std::size_t x_offset = 0;
+        std::size_t y_offset = 0;
+
+        for (std::size_t d = 0; d < rank; ++d)
+        {
+            std::size_t coordinate =
+                remaining / result_strides[d];
+
+            remaining %= result_strides[d];
+
+            x_offset += coordinate * x_strides[d];
+            y_offset += coordinate * y_strides[d];
+        }
+
+        result.data_at(i) =
+            op(x.data_at(x_offset), y.data_at(y_offset));
+    }
+
+    return result;
+}
+
+template <typename CPUOp>
+tensor tensor::unary_op(CPUOp cpu_op, unary_operation operation) const
+{
+    tensor result(shape(), false, get_device(), init_mode::uninitialized);
+
+    if (get_device() == device::metal)
+    {
+        metal_ops::unary_op(
+            metal_context::instance(),
+            metal_buffer(),
+            result.metal_buffer(),
+            shape(),
+            strides(),
+            size(),
+            storage_offset(),
+            operation,
+            is_contiguous());
+    }
+    else
+    {
+        for (std::size_t i = 0; i < size(); ++i)
+        {
+            result.data_at(i) = cpu_op(data_at(i));
+        }
+    }
+
+    return result;
+}
+
+tensor tensor::grad() const
+{
+    return tensor(impl->grad_);
+}
+
+bool tensor::has_grad() const
+{
+    return impl->has_grad();
+}
+
+size_t tensor::total_elements() const
+{
+    return impl->total_elements();
+}
+
+size_t tensor::size() const
+{
+    return impl->size();
+}
+
+bool tensor::requires_grad() const
+{
+    return impl->requires_grad();
+}
+
+bool tensor::has_grad_fn() const
+{
+    return impl->has_grad_fn();
+}
+
+std::shared_ptr<node> tensor::grad_fn() const
+{
+    return impl->grad_fn();
+}
+
+float &tensor::data_at(std::size_t index)
+{
+    return impl->data()[impl->offset_from_flat(index)];
+}
+
+const float &tensor::data_at(std::size_t index) const
+{
+    return impl->data()[impl->offset_from_flat(index)];
+}
+
+const std::vector<int> &tensor::shape() const
+{
+    return impl->shape();
+}
+
+const std::vector<std::size_t> &tensor::strides() const
+{
+    return impl->strides();
+}
+
+void tensor::backward()
+{
+    no_grad_guard guard;
+    std::unordered_set<tensor_impl *> visited;
+    std::vector<tensor> order;
+
+    build_topological_order(visited, order);
+
+    for (auto &t : order)
+    {
+        if (t.impl->has_grad_fn())
+        {
+            t.zero_grad();
+        }
+    }
+
+    tensor initial_grad(shape(), false, get_device(), init_mode::uninitialized);
+
+    if (size() > 0)
+    {
+        if (get_device() == device::metal)
+        {
+            metal_ops::fill(
+                metal_context::instance(),
+                initial_grad.metal_buffer(),
+                size(),
+                1.0f);
+        }
+        else
+        {
+            std::fill_n(initial_grad.data(), size(), 1.0f);
+        }
+    }
+
+    accumulate_grad(initial_grad);
+
+    for (auto it = order.rbegin(); it != order.rend(); ++it)
+    {
+        if (it->impl->has_grad_fn())
+        {
+            it->impl->grad_fn()->backward(it->grad());
+        }
+    }
+}
+
+void tensor::set_grad(const tensor &grad)
+{
+    impl->set_grad(grad.impl);
+}
+
+std::vector<float> tensor::get(const std::vector<int> &index)
+{
+    return impl->get(index);
+}
+
+void tensor::set(const std::vector<int> &index, float value)
+{
+    impl->set(index, value);
+}
+
+float &tensor::at(const std::vector<int> &index)
+{
+    return impl->at(index);
+}
+
+const float &tensor::at(const std::vector<int> &index) const
+{
+    return impl->at(index);
+}
+
+tensor tensor::operator+(const tensor &other) const
+{
+    return binary_op<add_node>(other, [](float a, float b)
+                               { return a + b; }, binary_operation::add);
+}
+
+tensor tensor::operator-(const tensor &other) const
+{
+    return binary_op<sub_node>(
+        other,
+        [](float a, float b)
+        { return a - b; },
+        binary_operation::sub);
+}
+
+tensor tensor::operator*(const tensor &other) const
+{
+    return binary_op<mul_node>(
+        other,
+        [](float a, float b)
+        { return a * b; },
+        binary_operation::mul);
+}
+
+tensor tensor::operator/(const tensor &other) const
+{
+    return binary_op<div_node>(
+        other,
+        [](float a, float b)
+        { return a / b; },
+        binary_operation::div);
+}
+
+tensor tensor::operator*(float scalar) const
+{
+    return (*this) * make_scalar(scalar, get_device());
+}
+
+tensor tensor::operator/(float scalar) const
+{
+    return (*this) / make_scalar(scalar, get_device());
+}
+
+std::vector<int> tensor::index_from_flat(
+    std::size_t index) const
+{
+    return impl->index_from_flat(index);
+}
+
+tensor tensor::sum() const
+{
+    if (size() == 0)
+        throw std::runtime_error("Cannot calculate mean of empty tensor");
+    tensor result = sum_to_shape(*this, {1});
+
+    if (grad_enabled && requires_grad())
+    {
+        result.impl->set_requires_grad(true);
+        result.impl->set_grad_fn(
+            std::make_shared<sum_node>(*this));
+    }
+    return result;
+}
+
+tensor tensor::mean() const
+{
+    if (size() == 0)
+    {
+        throw std::invalid_argument("Size is 0!");
+    }
+
+    return sum() / static_cast<float>(size());
+}
+
+tensor tensor::matmul(const tensor &other) const
+{
+    if (get_device() != other.get_device())
+        throw std::invalid_argument("Tensors have mismatching devices!");
+
+    matmul_metadata metadata = make_matmul_metadata(*this, other);
+
+    tensor result(metadata.output_shape, false, get_device(), init_mode::uninitialized);
+
+    if (get_device() == device::metal)
+    {
+        metal_ops::matmul(
+            metal_context::instance(),
+            metal_buffer(),
+            other.metal_buffer(),
+            result.metal_buffer(),
+            metadata,
+            storage_offset(),
+            other.storage_offset());
+    }
+    else
+    {
+        cpu_matmul(*this, other, result, metadata);
+    }
+
+    bool track_grad = grad_enabled && (requires_grad() || other.requires_grad());
+
+    if (track_grad)
+    {
+        result.impl->set_requires_grad(true);
+
+        result.impl->set_grad_fn(std::make_shared<matmul_node>(*this, other));
+    }
+
+    return result;
+}
+
+tensor tensor::relu() const
+{
+    tensor result = unary_op(
+        [](float x)
+        { return std::max(0.0f, x); }, unary_operation::relu);
+
+    if (grad_enabled && requires_grad())
+    {
+        result.impl->set_requires_grad(true);
+        result.impl->set_grad_fn(std::make_shared<relu_node>(*this));
+    }
+
+    return result;
+}
+
+tensor tensor::relu_mask() const
+{
+    return unary_op(
+        [](float x)
+        { return x > 0.0f ? 1.0f : 0.0f; },
+        unary_operation::relu_mask);
+}
+
+void tensor::accumulate_grad(const tensor &grad)
+{
+    impl->accumulate_grad(grad.impl);
+}
+
+void tensor::zero_grad()
+{
+    impl->zero_grad();
+}
+
+tensor tensor::transpose() const
+{
+
+    if (shape().size() < 2)
+    {
+        throw std::invalid_argument(
+            "Tensor must have at least 2 dimensions!");
+    }
+
+    auto result_shape = shape();
+    auto result_strides = strides();
+
+    std::size_t rank = result_shape.size();
+
+    std::swap(result_shape[rank - 1], result_shape[rank - 2]);
+    std::swap(result_strides[rank - 1], result_strides[rank - 2]);
+
+    tensor result;
+
+    result.impl = std::make_shared<tensor_impl>(
+        impl->storage_,
+        result_shape,
+        result_strides,
+        impl->storage_offset_,
+        false);
+
+    return result;
+}
+
+tensor one_hot(const tensor &labels, int num_classes)
+{
+    tensor encoded({static_cast<int>(labels.size()), num_classes}, false, labels.get_device());
+
+    for (std::size_t row = 0; row < labels.size(); ++row)
+    {
+        int label = static_cast<int>(labels.data_at(row));
+        if (label < 0 || label > num_classes)
+        {
+            throw std::range_error("Label is <0 or >num_classes");
+        }
+        encoded.data_at(row * num_classes + label) = 1.0f;
+    }
+
+    return encoded;
+}
+
+tensor tensor::select_rows(
+    const std::vector<std::size_t> &indices)
+{
+    if (shape().empty())
+        throw std::invalid_argument("Cannot select rows from a scalar");
+
+    std::size_t row_size = 1;
+
+    for (std::size_t i = 1; i < shape().size(); ++i)
+    {
+        row_size *= shape()[i];
+    }
+
+    std::vector<int> output_shape = shape();
+    output_shape[0] = static_cast<int>(indices.size());
+
+    tensor result(output_shape, false, get_device(), init_mode::uninitialized);
+
+    for (std::size_t index : indices)
+    {
+        if (index >= static_cast<std::size_t>(shape()[0]))
+            throw std::out_of_range("Invalid row index");
+    }
+
+    if (result.size() == 0)
+        return result;
+
+    if (get_device() == device::metal && is_contiguous() && indices.size() <= 1024)
+    {
+        metal_ops::gather_rows(
+            metal_context::instance(),
+            impl->storage_->metal_buffer(),
+            result.impl->storage_->metal_buffer(),
+            indices,
+            row_size,
+            storage_offset());
+
+        return result;
+    }
+
+    if (is_contiguous())
+    {
+        const float *source = data() + storage_offset();
+        float *destination = result.data();
+
+        for (std::size_t i = 0; i < indices.size(); ++i)
+        {
+            std::memcpy(
+                destination + i * row_size,
+                source + indices[i] * row_size,
+                row_size * sizeof(float));
+        }
+
+        return result;
+    }
+
+    // Noncontiguous fallback
+    for (std::size_t i = 0; i < indices.size(); ++i)
+    {
+        for (std::size_t j = 0; j < row_size; ++j)
+        {
+            result.data_at(i * row_size + j) =
+                data_at(indices[i] * row_size + j);
+        }
+    }
+
+    return result;
+}
+
+bool tensor::is_same(const tensor &other) const
+{
+    return impl == other.impl;
+}
+
+device tensor::get_device() const
+{
+    return impl->get_device();
+}
+
+void tensor::build_topological_order(std::unordered_set<tensor_impl *> &visited, std::vector<tensor> &order) const
+{
+    if (visited.count(impl.get()))
+    {
+        return;
+    }
+    visited.insert(impl.get());
+    if (impl->has_grad_fn())
+    {
+
+        for (auto &input : (impl->grad_fn())->inputs())
+        {
+            input.build_topological_order(visited, order);
+        }
+    }
+    order.push_back(*this); // adding tensor to visited AFTER if statement allows leafs to be added as well
+}
+
+tensor tensor::metal_binary_op(const tensor &other, binary_operation operation) const
+{
+    auto metadata = make_broadcast_metadata(*this, other);
+    tensor result(metadata.shape, false, device::metal, init_mode::uninitialized);
+    auto &context = metal_context::instance();
+    metal_ops::binary_op(
+        context,
+        impl->storage_->metal_buffer(),
+        other.impl->storage_->metal_buffer(),
+        result.impl->storage_->metal_buffer(),
+        metadata,
+        operation,
+        storage_offset(),
+        other.storage_offset());
+    return result;
+}
+
+template <typename NodeType, typename CPUOp>
+tensor tensor::binary_op(const tensor &other, CPUOp cpu_op, binary_operation operation) const
+{
+    if (get_device() != other.get_device())
+    {
+        throw std::runtime_error("Device Mismatch!");
+    }
+
+    bool track_grad = grad_enabled && (requires_grad() || other.requires_grad());
+
+    tensor result = get_device() == device::metal
+                        ? metal_binary_op(other, operation)
+                        : broadcast_binary_op(*this, other, cpu_op);
+
+    if (track_grad)
+    {
+        result.impl->set_requires_grad(true);
+        result.impl->set_grad_fn(std::make_shared<NodeType>(*this, other));
+    }
+
+    return result;
+}
+
+MTL::Buffer *tensor::metal_buffer() const
+{
+    if (get_device() != device::metal)
+    {
+        throw std::runtime_error("Tensor is not Metal-backed!");
+    }
+
+    return impl->storage_->metal_buffer();
+}
+
+float *tensor::data()
+{
+    return impl->data();
+}
+
+const float *tensor::data() const
+{
+    return impl->data();
+}
+
+std::size_t tensor::storage_offset() const
+{
+    return impl->storage_offset_;
+}
+
+bool tensor::is_contiguous() const
+{
+    return impl->is_contiguous();
+}
+
+void tensor::axpy_(const tensor &other, float alpha)
+{
+    if (shape() != other.shape())
+        throw std::invalid_argument("Tensor shape mismatch!");
+    if (get_device() != other.get_device())
+        throw std::invalid_argument("Device mismatch!");
+
+    if (impl->storage_ == other.impl->storage_)
+        throw std::invalid_argument("Overlapping storage!");
+
+    if (get_device() == device::metal &&
+        is_contiguous() &&
+        other.is_contiguous())
+    {
+        metal_ops::axpy(
+            metal_context::instance(),
+            metal_buffer(),
+            other.metal_buffer(),
+            size(),
+            alpha,
+            storage_offset(),
+            other.storage_offset());
+        return;
+    }
+    for (std::size_t i = 0; i < size(); ++i)
+    {
+        data_at(i) += alpha * other.data_at(i);
+    }
+}
+
+tensor tensor::make_scalar(float value, device dev)
+{
+    tensor result({1}, false, dev, init_mode::uninitialized);
+
+    if (dev == device::metal)
+    {
+        auto *ptr = static_cast<float *>(result.metal_buffer()->contents());
+        ptr[0] = value;
+    }
+
+    else
+    {
+        result.data_at(0) = value;
+    }
+
+    return result;
+}===== src/backend/metal/metal_ops.cpp =====
+#include "mini_torch/backend/metal/metal_ops.h"
+#include <algorithm>
+#include <Metal/Metal.hpp>
+#include <limits>
+#include <stdexcept>
+#include <iostream>
+
+namespace
+{
+    std::uint32_t checked_uint32(std::size_t value)
+    {
+        if (value > std::numeric_limits<std::uint32_t>::max())
+        {
+            throw std::overflow_error("Metal indexing exceeding uint32 range");
+        }
+
+        return static_cast<std::uint32_t>(value);
+    }
+}
+
+void metal_ops::binary_op(
+    metal_context &context,
+    MTL::Buffer *a,
+    MTL::Buffer *b,
+    MTL::Buffer *result,
+    const broadcast_metadata &metadata,
+    binary_operation operation,
+    std::size_t a_offset,
+    std::size_t b_offset)
+{
+
+    std::size_t n = metadata.size;
+    if (n == 0)
+        return;
+
+    std::size_t rank = metadata.shape.size();
+
+    if (metadata.x_strides.size() != rank || metadata.y_strides.size() != rank)
+    {
+        throw std::invalid_argument("Broadcast metadata is invalid!");
+    }
+
+    // now I have to convert the c++ metadata into metal-compatible data
+    std::vector<std::uint32_t> shape;
+    std::vector<std::uint32_t> a_strides;
+    std::vector<std::uint32_t> b_strides;
+
+    for (std::size_t d = 0; d < rank; ++d)
+    {
+        if (metadata.shape[d] <= 0)
+        {
+            throw std::invalid_argument("Invalid Dimension!");
+        }
+        shape.push_back(checked_uint32(metadata.shape[d]));
+        a_strides.push_back(checked_uint32(metadata.x_strides[d]));
+        b_strides.push_back(checked_uint32(metadata.y_strides[d]));
+    }
+
+    if (rank == 0)
+    {
+        shape.push_back(1);
+        a_strides.push_back(0);
+        b_strides.push_back(0);
+    }
+
+    if (shape.size() * sizeof(std::uint32_t) > 4096)
+    {
+        throw std::runtime_error("Tensor rank is too large, metadata limit exceeded");
+    }
+
+    binary_params params{
+        checked_uint32(rank),
+        checked_uint32(n),
+        checked_uint32(a_offset),
+        checked_uint32(b_offset),
+        static_cast<std::uint32_t>(operation)};
+
+    // std::cout << "Operation: " << params.operation << '\n';
+    // std::cout << "Rank: " << params.rank << '\n';
+    // std::cout << "Size: " << params.size << '\n';
+
+    // now we have to load the general kernel
+    context.load_kernel("src/backend/metal/kernels/elementwise.metal", "binary_elementwise");
+
+    auto *pipeline = context.get_pipeline("binary_elementwise");
+    // auto *command_buffer = context.queue()->commandBuffer(); synchronous submission
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+    encoder->setComputePipelineState(pipeline);
+
+    encoder->setBuffer(a, 0, 0);
+    encoder->setBuffer(b, 0, 1);
+    encoder->setBuffer(result, 0, 2);
+
+    encoder->setBytes(shape.data(), shape.size() * sizeof(std::uint32_t), 3);
+    encoder->setBytes(a_strides.data(), a_strides.size() * sizeof(std::uint32_t), 4);
+    encoder->setBytes(b_strides.data(), b_strides.size() * sizeof(std::uint32_t), 5);
+    encoder->setBytes(&params, sizeof(params), 6);
+    std::size_t group_size = std::min(n, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+    encoder->dispatchThreads(
+        MTL::Size::Make(n, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::reduce_sum(
+    metal_context &context,
+    MTL::Buffer *input,
+    MTL::Buffer *output,
+    const reduction_metadata &metadata,
+    std::size_t input_offset)
+{
+    std::size_t rank = metadata.output_shape.size();
+    std::size_t n = metadata.output_size;
+    if (n == 0)
+        return;
+
+    std::size_t metadata_length = std::max(rank, std::size_t{1});
+
+    if (metadata_length > 4096 / sizeof(std::uint32_t))
+    {
+        throw std::runtime_error("Reduction metadata too large!");
+    }
+
+    std::vector<std::uint32_t> output_shape(metadata_length, 1);
+    std::vector<std::uint32_t> output_strides(metadata_length, 0);
+    std::vector<std::uint32_t> reduction_shape(metadata_length, 1);
+    std::vector<std::uint32_t> reduction_strides(metadata_length, 0);
+
+    for (std::size_t d = 0; d < rank; ++d)
+    {
+        output_shape[d] = checked_uint32(metadata.output_shape[d]);
+        output_strides[d] = checked_uint32(metadata.output_strides[d]);
+        reduction_shape[d] = checked_uint32(metadata.reduction_shape[d]);
+        reduction_strides[d] = checked_uint32(metadata.reduction_strides[d]);
+    }
+
+    reduction_params params{
+        checked_uint32(rank),
+        checked_uint32(n),
+        checked_uint32(metadata.reduction_size),
+        checked_uint32(input_offset)};
+
+    context.load_kernel("src/backend/metal/kernels/reduction.metal", "reduce_sum_parallel");
+
+    auto *pipeline = context.get_pipeline("reduce_sum_parallel");
+    // auto *command_buffer = context.queue()->commandBuffer();
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(input, 0, 0);
+    encoder->setBuffer(output, 0, 1);
+
+    std::size_t bytes = metadata_length * sizeof(std::uint32_t);
+    encoder->setBytes(output_shape.data(), bytes, 2);
+    encoder->setBytes(output_strides.data(), bytes, 3);
+    encoder->setBytes(reduction_shape.data(), bytes, 4);
+    encoder->setBytes(reduction_strides.data(), bytes, 5);
+    encoder->setBytes(&params, sizeof(params), 6);
+
+    // group_size for non-parallel sum reduction
+    // std::size_t group_size = std::min(n, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(metadata.output_size, 1, 1),
+        MTL::Size::Make(256, 1, 1));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::matmul(
+    metal_context &context,
+    MTL::Buffer *a,
+    MTL::Buffer *b,
+    MTL::Buffer *result,
+    const matmul_metadata &metadata,
+    std::size_t a_offset,
+    std::size_t b_offset)
+{
+    // std::cout << "Metal matmul called\n";
+    // std::cout << "M: " << metadata.m << '\n';
+    // std::cout << "N: " << metadata.n << '\n';
+    // std::cout << "K: " << metadata.k << '\n';
+    // std::cout << "Batch size: " << metadata.batch_size << '\n';
+    if (metadata.m == 0 || metadata.n == 0 || metadata.batch_size == 0)
+        return;
+    std::size_t rank = metadata.batch_shape.size();
+
+    matmul_params params{
+        checked_uint32(metadata.m),
+        checked_uint32(metadata.n),
+        checked_uint32(metadata.k),
+        checked_uint32(rank),
+        checked_uint32(metadata.batch_size),
+
+        checked_uint32(metadata.a_row_stride),
+        checked_uint32(metadata.a_col_stride),
+        checked_uint32(metadata.b_row_stride),
+        checked_uint32(metadata.b_col_stride),
+
+        checked_uint32(a_offset),
+        checked_uint32(b_offset)};
+
+    std::size_t array_size = std::max(rank, std::size_t{1});
+
+    std::vector<uint32_t> batch_shape(array_size, 1);
+    std::vector<uint32_t> a_batch_strides(array_size, 0);
+    std::vector<uint32_t> b_batch_strides(array_size, 0);
+
+    for (std::size_t i = 0; i < rank; ++i)
+    {
+        batch_shape[i] = checked_uint32(metadata.batch_shape[i]);
+        a_batch_strides[i] = checked_uint32(metadata.a_batch_strides[i]);
+        b_batch_strides[i] = checked_uint32(metadata.b_batch_strides[i]);
+    }
+
+    std::size_t bytes = array_size * sizeof(uint32_t);
+
+    if (bytes > 4096)
+    {
+        throw std::invalid_argument("Batch metadata is too large!");
+    }
+
+    context.load_kernel("src/backend/metal/kernels/matmul.metal", "matmul_tiled");
+    auto *pipeline = context.get_pipeline("matmul_tiled");
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(a, 0, 0);
+    encoder->setBuffer(b, 0, 1);
+    encoder->setBuffer(result, 0, 2);
+
+    encoder->setBytes(batch_shape.data(), bytes, 3);
+    encoder->setBytes(a_batch_strides.data(), bytes, 4);
+    encoder->setBytes(b_batch_strides.data(), bytes, 5);
+
+    encoder->setBytes(&params, sizeof(params), 6);
+
+    // regular matrix multiplication (not tiled) implementation commented
+    // MTL::Size grid_size = MTL::Size::Make(
+    //     metadata.n, metadata.m, metadata.batch_size);
+
+    // std::size_t group_x = std::min(
+    //     std::size_t{16}, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    // std::size_t group_y = std::min(
+    //     std::size_t{16},
+    //     static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup() / group_x));
+
+    // MTL::Size group_size = MTL::Size::Make(
+    //     group_x, group_y, 1);
+
+    // encoder->dispatchThreads(grid_size, group_size);
+
+    constexpr std::size_t tile_size = 16;
+    MTL::Size group_size = MTL::Size::Make(tile_size, tile_size, 1);
+    MTL::Size num_groups = MTL::Size::Make(
+        (metadata.n + tile_size - 1) / tile_size,
+        (metadata.m + tile_size - 1) / tile_size,
+        metadata.batch_size);
+
+    encoder->dispatchThreadgroups(num_groups, group_size);
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::unary_op(
+    metal_context &context,
+    MTL::Buffer *input,
+    MTL::Buffer *result,
+    const std::vector<int> &shape,
+    const std::vector<std::size_t> &strides,
+    std::size_t size,
+    std::size_t input_offset,
+    unary_operation operation,
+    bool is_contiguous)
+{
+    if (size == 0)
+        return;
+
+    std::size_t rank = shape.size();
+
+    unary_params params{
+        checked_uint32(rank),
+        checked_uint32(size),
+        checked_uint32(input_offset),
+        static_cast<std::uint32_t>(operation),
+        static_cast<std::uint32_t>(is_contiguous)
+
+    };
+
+    std::size_t array_size = std::max(rank, std::size_t{1});
+    std::vector<std::uint32_t> gpu_shape(array_size, 1);
+    std::vector<std::uint32_t> gpu_strides(array_size, 0);
+
+    for (std::size_t i = 0; i < rank; ++i)
+    {
+        gpu_shape[i] = checked_uint32(shape[i]);
+        gpu_strides[i] = checked_uint32(strides[i]);
+    }
+    // for (std::size_t i = 0; i < rank; ++i)
+    // {
+    //     std::cerr << "Stride: " << gpu_strides[i] << '\n';
+    // }
+
+    std::uint32_t bytes;
+    bytes = array_size * sizeof(std::uint32_t);
+
+    if (bytes > 4096)
+        throw std::invalid_argument("Unary operation metadata is too large!");
+
+    context.load_kernel("src/backend/metal/kernels/elementwise.metal", "unary_elementwise");
+    auto *pipeline = context.get_pipeline("unary_elementwise");
+
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+    encoder->setComputePipelineState(pipeline);
+
+    encoder->setBuffer(input, 0, 0);
+    encoder->setBuffer(result, 0, 1);
+
+    encoder->setBytes(gpu_shape.data(), bytes, 2);
+    encoder->setBytes(gpu_strides.data(), bytes, 3);
+    encoder->setBytes(&params, sizeof(params), 4);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::axpy(
+    metal_context &context,
+    MTL::Buffer *destination,
+    MTL::Buffer *source,
+    std::size_t size,
+    float alpha,
+    std::size_t destination_offset,
+    std::size_t source_offset)
+{
+    if (size == 0)
+        return;
+
+    axpy_params params{
+        checked_uint32(size),
+        checked_uint32(destination_offset),
+        checked_uint32(source_offset),
+        alpha};
+
+    context.load_kernel("src/backend/metal/kernels/inplace.metal", "axpy");
+
+    auto *pipeline = context.get_pipeline("axpy");
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(destination, 0, 0);
+    encoder->setBuffer(source, 0, 1);
+    encoder->setBytes(&params, sizeof(params), 2);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::copy(
+    metal_context &context,
+    MTL::Buffer *destination,
+    MTL::Buffer *source,
+    std::size_t size,
+    std::size_t destination_offset,
+    std::size_t source_offset)
+{
+    if (size == 0)
+        return;
+
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->blitCommandEncoder();
+
+    encoder->copyFromBuffer(
+        source,
+        source_offset * sizeof(float),
+        destination,
+        destination_offset * sizeof(float),
+        size * sizeof(float));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}
+
+void metal_ops::fill(
+    metal_context &context,
+    MTL::Buffer *destination,
+    std::size_t size,
+    float value,
+    std::size_t offset)
+{
+    if (size == 0)
+        return;
+
+    fill_params params{
+        checked_uint32(size),
+        checked_uint32(offset),
+        value};
+
+    context.load_kernel("src/backend/metal/kernels/inplace.metal", "fill");
+
+    auto *pipeline = context.get_pipeline("fill");
+
+    auto *command_buffer = context.get_command_buffer();
+    auto *encoder = command_buffer->computeCommandEncoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(destination, 0, 0);
+    encoder->setBytes(&params, sizeof(params), 1);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+
+    context.finish_operation();
+}
+
+// indices.size() = batch size
+// row size is number of features
+// simply copying each element from one batch of the training set into the new batch tensor during the training loop
+void metal_ops::gather_rows(
+    metal_context &context,
+    MTL::Buffer *input,
+    MTL::Buffer *result,
+    const std::vector<std::size_t> &indices,
+    std::size_t row_size,
+    std::size_t input_offset)
+{
+    std::size_t size = indices.size() * row_size;
+
+    if (size == 0)
+        return;
+
+    if (indices.size() > 4096 / sizeof(std::uint32_t))
+        throw std::invalid_argument("Gather indices metadata too large!");
+
+    std::vector<std::uint32_t> gpu_indices(indices.size());
+
+    for (std::size_t i = 0; i < indices.size(); ++i)
+    {
+        gpu_indices[i] = checked_uint32(indices[i]);
+    }
+
+    gather_params params{
+        checked_uint32(size),
+        checked_uint32(row_size),
+        checked_uint32(input_offset)};
+
+    context.load_kernel("src/backend/metal/kernels/gather.metal", "gather_rows");
+
+    auto *pipeline = context.get_pipeline("gather_rows");
+    auto *command_buffer = context.get_command_buffer();
+
+    auto *encoder = command_buffer->computeCommandEncoder();
+    encoder->setComputePipelineState(pipeline);
+
+    encoder->setBuffer(input, 0, 0);
+    encoder->setBuffer(result, 0, 1);
+
+    encoder->setBytes(
+        gpu_indices.data(),
+        gpu_indices.size() * sizeof(std::uint32_t),
+        2);
+
+    encoder->setBytes(&params, sizeof(params), 3);
+
+    std::size_t group_size = std::min(size, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+
+    encoder->dispatchThreads(
+        MTL::Size::Make(size, 1, 1),
+        MTL::Size::Make(group_size, 1, 1));
+
+    encoder->endEncoding();
+    context.finish_operation();
+}===== src/backend/metal/kernels/elementwise.metal =====
+#include <metal_stdlib>
+using namespace metal;
+
+struct binary_params
+{
+    uint rank;
+    uint size;
+    uint a_offset;
+    uint b_offset;
+    uint operation;
+};
+
+struct unary_params
+{
+    uint rank;
+    uint size;
+    uint offset;
+    uint operation;
+    uint is_contiguous;
+};
+
+kernel void unary_elementwise(
+    device const float *input [[buffer(0)]],
+    device float *result [[buffer(1)]],
+    constant uint *shape [[buffer(2)]],
+    constant uint *strides [[buffer(3)]],
+    constant unary_params &params [[buffer(4)]],
+    uint index [[thread_position_in_grid]])
+{
+    if (index >= params.size)
+        return;
+
+    uint offset = params.offset;
+
+    if (params.is_contiguous)
+    {
+        offset += index;
+    }
+    else
+    {
+        uint remaining = index;
+        for (uint d = params.rank; d > 0; --d)
+        {
+            uint axis = d - 1;
+
+            offset += (remaining % shape[axis]) * strides[axis];
+
+            remaining /= shape[axis];
+        }
+    }
+
+    float value = input[offset];
+
+    switch (params.operation)
+    {
+    case 0:
+        result[index] = max(0.0f, value);
+        break;
+    case 1:
+        result[index] = value > 0.0f ? 1.0f : 0.0f;
+        break;
+    case 2:
+        result[index] = value;
+        break;
+    }
+
+    // result[index] = static_cast<float>(offset);
+}
+
+kernel void binary_elementwise(
+    device const float *a [[buffer(0)]],
+    device const float *b [[buffer(1)]],
+    device float *result [[buffer(2)]],
+
+    constant uint *shape [[buffer(3)]],
+    constant uint *a_strides [[buffer(4)]],
+    constant uint *b_strides [[buffer(5)]],
+    constant binary_params &params [[buffer(6)]],
+    uint index [[thread_position_in_grid]])
+{
+
+    if (index >= params.size)
+        return;
+
+    uint remaining = index;
+    uint a_index = params.a_offset;
+    uint b_index = params.b_offset;
+
+    for (uint d = params.rank; d > 0; --d)
+    {
+        uint axis = d - 1;
+        uint coordinate = remaining % shape[axis];
+        remaining /= shape[axis];
+
+        a_index += coordinate * a_strides[axis];
+        b_index += coordinate * b_strides[axis];
+    }
+
+    float x = a[a_index];
+    float y = b[b_index];
+
+    switch (params.operation)
+    {
+    case 0:
+        result[index] = x + y;
+        break;
+    case 1:
+        result[index] = x - y;
+        break;
+    case 2:
+        result[index] = x * y;
+        break;
+    case 3:
+        result[index] = x / y;
+        break;
+    }
+}===== src/backend/metal/kernels/gather.metal =====
+#include <metal_stdlib>
+
+using namespace metal;
+
+    struct gather_params
+{
+    uint size;
+    uint row_size;
+    uint input_offset;
+};
+
+kernel void gather_rows(
+    device const float *input [[buffer(0)]],
+    device float *output [[buffer(1)]],
+    constant uint *indices [[buffer(2)]],
+    constant gather_params &params [[buffer(3)]],
+    uint index [[thread_position_in_grid]])
+{
+    if (index >= params.size)
+        return;
+
+    uint row = index / params.row_size;
+    uint col = index % params.row_size;
+
+    uint source_row = indices[row];
+
+    output[index] = input[params.input_offset + source_row * params.row_size + col];
+}===== src/backend/metal/kernels/inplace.metal =====
+#include <metal_stdlib>
+using namespace metal;
+
+struct axpy_params
+{
+    uint size;
+    uint destination_offset;
+    uint source_offset;
+    float alpha;
+};
+
+struct fill_params
+{
+    uint size;
+    uint offset;
+    float value;
+};
+
+kernel void axpy(
+    device float *destination [[buffer(0)]],
+    device const float *source [[buffer(1)]],
+    constant axpy_params &params [[buffer(2)]],
+    uint index [[thread_position_in_grid]])
+{
+    if (index >= params.size)
+        return;
+
+    destination[params.destination_offset + index] += params.alpha * source[params.source_offset + index];
+}
+
+kernel void fill(
+    device float *destination [[buffer(0)]],
+    constant fill_params &params [[buffer(1)]],
+    uint index [[thread_position_in_grid]])
+{
+    if (index >= params.size)
+        return;
+
+    destination[params.offset + index] = params.value;
+}===== src/backend/metal/kernels/matmul.metal =====
+#include <metal_stdlib>
+
+using namespace metal;
+
+struct matmul_params
+{
+    uint m;
+    uint n;
+    uint k;
+
+    uint batch_rank;
+    uint batch_size;
+
+    uint a_row_stride;
+    uint a_col_stride;
+
+    uint b_row_stride;
+    uint b_col_stride;
+
+    uint a_offset;
+    uint b_offset;
+};
+
+kernel void matmul(
+    device const float *a [[buffer(0)]],
+    device const float *b [[buffer(1)]],
+    device float *result [[buffer(2)]],
+    constant uint *batch_shape [[buffer(3)]],
+    constant uint *a_batch_strides [[buffer(4)]],
+    constant uint *b_batch_strides [[buffer(5)]],
+    constant matmul_params &params [[buffer(6)]],
+    uint3 position [[thread_position_in_grid]])
+{
+    uint col = position.x;
+    uint row = position.y;
+    uint batch = position.z;
+
+    if (row >= params.m || col >= params.n || batch >= params.batch_size)
+    {
+        return;
+    }
+
+    uint a_base = params.a_offset;
+    uint b_base = params.b_offset;
+    uint remaining = batch;
+
+    // calculate the starting offset of each batch
+    for (uint d = params.batch_rank; d > 0; --d)
+    {
+
+        uint axis = d - 1;
+        uint coordinate = remaining % batch_shape[axis];
+
+        remaining /= batch_shape[axis];
+        a_base += coordinate * a_batch_strides[axis];
+        b_base += coordinate * b_batch_strides[axis];
+    }
+
+    float sum = 0.0f;
+
+    for (uint p = 0; p < params.k; ++p)
+    {
+        uint a_index = a_base + row * params.a_row_stride + p * params.a_col_stride;
+        uint b_index = b_base + p * params.b_row_stride + col * params.b_col_stride;
+        sum += a[a_index] * b[b_index];
+    }
+    uint result_index = batch * params.m * params.n + row * params.n + col;
+
+    result[result_index] = sum;
+}
+
+kernel void matmul_tiled(
+    device const float *a [[buffer(0)]],
+    device const float *b [[buffer(1)]],
+    device float *result [[buffer(2)]],
+    constant uint *batch_shape [[buffer(3)]],
+    constant uint *a_batch_strides [[buffer(4)]],
+    constant uint *b_batch_strides [[buffer(5)]],
+    constant matmul_params &params [[buffer(6)]],
+    uint3 position [[thread_position_in_grid]],
+    uint3 local [[thread_position_in_threadgroup]])
+{
+    threadgroup float a_tile[16][16];
+    threadgroup float b_tile[16][16];
+
+    uint col = position.x;
+    uint row = position.y;
+    uint batch = position.z;
+
+    uint tx = local.x;
+    uint ty = local.y;
+
+    uint a_base = params.a_offset;
+    uint b_base = params.b_offset;
+    uint remaining = batch;
+
+    // calculate the starting offset of each batch
+    for (uint d = params.batch_rank; d > 0; --d)
+    {
+
+        uint axis = d - 1;
+        uint coordinate = remaining % batch_shape[axis];
+
+        remaining /= batch_shape[axis];
+        a_base += coordinate * a_batch_strides[axis];
+        b_base += coordinate * b_batch_strides[axis];
+    }
+
+    float sum = 0.0f;
+
+    for (uint tile = 0; tile < params.k; tile += 16)
+    {
+        uint a_col = tile + tx;
+        uint b_row = tile + ty;
+
+        a_tile[ty][tx] = (row < params.m && a_col < params.k)
+                             ? a[a_base + row * params.a_row_stride + a_col * params.a_col_stride]
+                             : 0.0f;
+
+        b_tile[ty][tx] = (b_row < params.k && col < params.n)
+                             ? b[b_base + b_row * params.b_row_stride + col * params.b_col_stride]
+                             : 0.0f;
+
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        for (uint p = 0; p < 16; ++p)
+        {
+            sum += a_tile[ty][p] * b_tile[p][tx];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if (row < params.m && col < params.n)
+    {
+        uint result_index = batch * params.m * params.n +
+                            row * params.n + col;
+
+        result[result_index] = sum;
+    }
+}===== src/backend/metal/kernels/reduction.metal =====
+#include <metal_stdlib>
+
+using namespace metal;
+
+struct reduction_params
+{
+    uint rank;
+    uint output_size;
+    uint reduction_size;
+    uint input_offset;
+};
+
+kernel void reduce_sum(
+    device const float *input [[buffer(0)]],
+    device float *output [[buffer(1)]],
+    constant uint *output_shape [[buffer(2)]],
+    constant uint *output_strides [[buffer(3)]],
+    constant uint *reduction_shape [[buffer(4)]],
+    constant uint *reduction_strides [[buffer(5)]],
+    constant reduction_params &params [[buffer(6)]],
+    uint index [[thread_position_in_grid]])
+{
+    if (index >= params.output_size)
+    {
+        return;
+    }
+
+    uint remaining = index;
+    uint base_offset = params.input_offset;
+    for (uint d = params.rank; d > 0; --d)
+    {
+        uint axis = d - 1;
+        uint coordinate = remaining % output_shape[axis];
+        remaining /= output_shape[axis];
+        base_offset += coordinate * output_strides[axis];
+    }
+
+    float sum = 0.0f;
+    for (uint i = 0; i < params.reduction_size; ++i)
+    {
+        uint remaining = i;
+        uint offset = base_offset;
+
+        for (uint d = params.rank; d > 0; --d)
+        {
+            uint axis = d - 1;
+            uint coordinate = remaining % reduction_shape[axis];
+            remaining /= reduction_shape[axis];
+            offset += coordinate * reduction_strides[axis];
+        }
+        sum += input[offset];
+    }
+    output[index] = sum;
+}
+
+
+
+kernel void reduce_sum_parallel(
+    device const float *input [[buffer(0)]],
+    device float *output [[buffer(1)]],
+    constant uint *output_shape [[buffer(2)]],
+    constant uint *output_strides [[buffer(3)]],
+    constant uint *reduction_shape [[buffer(4)]],
+    constant uint *reduction_strides [[buffer(5)]],
+    constant reduction_params &params [[buffer(6)]],
+    uint index [[thread_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]])
+{
+    if (index >= params.output_size)
+    {
+        return;
+    }
+    
+    threadgroup float partial_sums[256];
+
+    uint remaining = index;
+    uint base_offset = params.input_offset;
+    for (uint d = params.rank; d > 0; --d)
+    {
+        uint axis = d - 1;
+        uint coordinate = remaining % output_shape[axis];
+        remaining /= output_shape[axis];
+        base_offset += coordinate * output_strides[axis];
+    }
+
+    float sum = 0.0f;
+    for (uint i = tid; i < params.reduction_size; i+=256)
+    {
+        uint remaining = i;
+        uint offset = base_offset;
+
+        for (uint d = params.rank; d > 0; --d)
+        {
+            uint axis = d - 1;
+            uint coordinate = remaining % reduction_shape[axis];
+            remaining /= reduction_shape[axis];
+            offset += coordinate * reduction_strides[axis];
+        }
+        sum += input[offset];
+    }
+
+    partial_sums[tid] = sum;
+
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for(uint stride = 128; stride > 0; stride /= 2){
+        if(tid < stride){
+            partial_sums[tid] += partial_sums[tid + stride];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if(tid == 0){
+        output[index] = partial_sums[0];
+    }
+}===== src/backend/metal/kernels/relu.metal =====

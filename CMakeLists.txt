@@ -57,6 +57,7 @@ if(APPLE)
     target_sources(mini_torch PRIVATE
         src/backend/metal/metal_context.cpp
         src/backend/metal/metal_ops.cpp
+        src/backend/metal/metal_buffer_pool.cpp
     )
 
     add_executable(basic_metal_test
@@ -320,6 +321,21 @@ target_link_libraries(test_gpu_training_mnist
 
 add_test(NAME gpu_training_mnist_test
     COMMAND test_gpu_training_mnist
+)
+
+add_executable(
+    test_metal_buffer_pool
+    tests/backend/metal/test_metal_buffer_pool.cpp
+)
+
+target_link_libraries(
+    test_metal_buffer_pool
+    PRIVATE mini_torch
+)
+
+add_test(
+    NAME metal_buffer_pool_test
+    COMMAND test_metal_buffer_pool
 )
 
 set_tests_properties(

@@ -13,6 +13,7 @@
 #include <string>
 
 metal_context::metal_context()
+    : buffer_pool_(*this)
 {
     device_ = MTL::CreateSystemDefaultDevice();
     std::cout << "[METAL] Device: "
@@ -32,10 +33,31 @@ metal_context::metal_context()
 
 metal_context::~metal_context()
 {
+    if (pending_buffer_)
+        pending_buffer_->commit();
+
+    for (auto *buffer : in_flight_)
+    {
+        buffer->waitUntilCompleted();
+        buffer->release();
+    }
+
+    in_flight_.clear();
+
+    if (pending_buffer_)
+    {
+        pending_buffer_->waitUntilCompleted();
+        pending_buffer_->release();
+        pending_buffer_ = nullptr;
+    }
+
+    buffer_pool_.clear();
+
     for (auto &entry : pipelines_)
     {
         entry.second->release();
     }
+
     queue_->release();
     device_->release();
 }
@@ -161,6 +183,7 @@ void metal_context::submit()
     pending_operations_ = 0;
 
     buffer->commit();
+    ++submitted_serial_;
 }
 
 void metal_context::wait_for_oldest()
@@ -174,6 +197,7 @@ void metal_context::wait_for_oldest()
     bool failed = buffer->status() == MTL::CommandBufferStatusError;
 
     in_flight_.pop_front();
+    ++completed_serial_;
     buffer->release();
 
     if (failed)
@@ -195,6 +219,7 @@ void metal_context::reap_completed()
         bool failed = status == MTL::CommandBufferStatusError;
 
         in_flight_.pop_front();
+        ++completed_serial_;
         buffer->release();
 
         if (failed)
@@ -210,4 +235,20 @@ void metal_context::synchronize()
     {
         wait_for_oldest();
     }
+}
+
+std::uint64_t metal_context::retirement_serial() const
+{
+    return submitted_serial_ + (pending_buffer_ ? 1 : 0);
+}
+
+std::uint64_t metal_context::completed_serial()
+{
+    reap_completed();
+    return completed_serial_;
+}
+
+metal_buffer_pool &metal_context::buffer_pool()
+{
+    return buffer_pool_;
 }

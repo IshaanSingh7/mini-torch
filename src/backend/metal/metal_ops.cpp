@@ -142,9 +142,9 @@ void metal_ops::reduce_sum(
         checked_uint32(metadata.reduction_size),
         checked_uint32(input_offset)};
 
-    context.load_kernel("src/backend/metal/kernels/reduction.metal", "reduce_sum");
+    context.load_kernel("src/backend/metal/kernels/reduction.metal", "reduce_sum_parallel");
 
-    auto *pipeline = context.get_pipeline("reduce_sum");
+    auto *pipeline = context.get_pipeline("reduce_sum_parallel");
     // auto *command_buffer = context.queue()->commandBuffer();
     auto *command_buffer = context.get_command_buffer();
     auto *encoder = command_buffer->computeCommandEncoder();
@@ -160,11 +160,12 @@ void metal_ops::reduce_sum(
     encoder->setBytes(reduction_strides.data(), bytes, 5);
     encoder->setBytes(&params, sizeof(params), 6);
 
-    std::size_t group_size = std::min(n, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
+    // group_size for non-parallel sum reduction
+    // std::size_t group_size = std::min(n, static_cast<std::size_t>(pipeline->maxTotalThreadsPerThreadgroup()));
 
-    encoder->dispatchThreads(
-        MTL::Size::Make(n, 1, 1),
-        MTL::Size::Make(group_size, 1, 1));
+    encoder->dispatchThreadgroups(
+        MTL::Size::Make(metadata.output_size, 1, 1),
+        MTL::Size::Make(256, 1, 1));
 
     encoder->endEncoding();
     context.finish_operation();
